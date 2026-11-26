@@ -1,0 +1,18 @@
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text
+from app.core.config import settings
+from app.db.session import engine
+from app.modules.people.router import router as people_router
+from app.modules.companies.router import router as companies_router
+
+app = FastAPI(title='PeopleGraph AI API', version='0.1.0')
+app.add_middleware(CORSMiddleware, allow_origins=[x.strip() for x in settings.cors_origins.split(',') if x.strip()], allow_credentials=False, allow_methods=['GET'], allow_headers=['*'])
+app.include_router(people_router, prefix='/api/v1')
+app.include_router(companies_router, prefix='/api/v1')
+
+@app.get('/health')
+def health():
+    with engine.connect() as conn:
+        conn.execute(text('SELECT 1'))
+    return {'status': 'ok', 'service': 'peoplegraph-api'}
