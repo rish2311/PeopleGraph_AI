@@ -5,11 +5,19 @@ from app.core.config import settings
 from app.db.session import engine
 from app.modules.people.router import router as people_router
 from app.modules.companies.router import router as companies_router
+from app.modules.chat.router import router as chat_router
 
 app = FastAPI(title='PeopleGraph AI API', version='0.1.0')
-app.add_middleware(CORSMiddleware, allow_origins=[x.strip() for x in settings.cors_origins.split(',') if x.strip()], allow_credentials=False, allow_methods=['GET'], allow_headers=['*'])
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[x.strip() for x in settings.cors_origins.split(',') if x.strip()],
+    allow_credentials=False,
+    allow_methods=['GET', 'POST', 'OPTIONS'],
+    allow_headers=['*'],
+)
 app.include_router(people_router, prefix='/api/v1')
 app.include_router(companies_router, prefix='/api/v1')
+app.include_router(chat_router, prefix='/api/v1')
 
 @app.get('/health')
 def health():
