@@ -131,6 +131,57 @@ class GeminiProvider:
     def generate_text(self, system_prompt: str, user_prompt: str) -> str:
         return self._generate(system_prompt, user_prompt, as_json=False)
 
+    def search_web(self, system_prompt: str, user_prompt: str) -> tuple[str, list[dict[str, str]]]:
+        """Answer from Gemini Google Search. Returns the reply and the pages it used."""
+        url = (
+            f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{self.model}:generateContent"
+        )
+        payload = {
+            "system_instruction": {"parts": [{"text": system_prompt}]},
+            "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+            "tools": [{"google_search": {}}],
+            "generationConfig": {"temperature": 0},
+        }
+        try:
+            response = httpx.post(
+                url,
+                headers={"x-goog-api-key": self.api_key},
+                json=payload,
+                timeout=self.timeout,
+            )
+            response.raise_for_status()
+            data = response.json()
+        except httpx.HTTPStatusError as exc:
+            raise ProviderUnavailableError(
+                f"Gemini request failed (HTTP {exc.response.status_code}, "
+                f"model '{self.model}'): {self._api_error_message(exc.response)}"
+            ) from None
+        except (httpx.HTTPError, ValueError) as exc:
+            raise ProviderUnavailableError(
+                f"Gemini request failed: {type(exc).__name__}"
+            ) from None
+
+        candidates = data.get("candidates") or []
+        candidate = candidates[0] if candidates else {}
+        parts = ((candidate.get("content") or {}).get("parts") or [])
+        text = "".join(part.get("text", "") for part in parts if isinstance(part, dict)).strip()
+        if not text:
+            raise ProviderUnavailableError("Gemini returned an empty response.")
+
+        sources: list[dict[str, str]] = []
+        seen: set[str] = set()
+        chunks = (candidate.get("groundingMetadata") or {}).get("groundingChunks") or []
+        for chunk in chunks:
+            web = chunk.get("web") or {}
+            uri = web.get("uri")
+            title = web.get("title") or uri
+            if not isinstance(uri, str) or not uri.startswith("http") or uri in seen:
+                continue
+            seen.add(uri)
+            sources.append({"title": str(title), "url": uri})
+        return text, sources
+
 
 def get_provider(cfg: Settings) -> ChatProvider:
     provider_name = cfg.chat_provider.strip().lower()

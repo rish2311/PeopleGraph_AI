@@ -12,6 +12,8 @@ class PersonOut(BaseModel):
     full_name: str
     headline: str | None
     location: str | None
+    email: str | None = None
+    phone: str | None = None
     current_company: str | None
     source_count: int
 
@@ -39,7 +41,7 @@ def list_people(
     items = []
     for p in records:
         current = next((j.company.name for j in p.jobs if j.status == 'current'), None)
-        items.append(PersonOut(id=p.id, full_name=p.full_name, headline=p.headline, location=p.location, current_company=current, source_count=len(p.sources)))
+        items.append(PersonOut(id=p.id, full_name=p.full_name, headline=p.headline, location=p.location, email=p.email, phone=p.phone, current_company=current, source_count=len(p.sources)))
     return SearchOut(total=total, items=items)
 
 @router.get('/{person_id}')
@@ -47,6 +49,6 @@ def get_person(person_id: int, db: Session = Depends(get_db)):
     person = db.scalar(select(Person).where(Person.id == person_id).options(selectinload(Person.jobs).selectinload(Employment.company), selectinload(Person.sources)))
     if person is None:
         raise HTTPException(status_code=404, detail='Person not found')
-    return {'id': person.id, 'full_name': person.full_name, 'headline': person.headline, 'location': person.location, 'summary': person.summary,
+    return {'id': person.id, 'full_name': person.full_name, 'headline': person.headline, 'location': person.location, 'email': person.email, 'phone': person.phone, 'summary': person.summary,
             'employment': [{'company': j.company.name, 'title': j.title, 'status': j.status} for j in person.jobs],
             'sources': [{'type': s.source_type, 'reference': s.source_reference} for s in person.sources]}

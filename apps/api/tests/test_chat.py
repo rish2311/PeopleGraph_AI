@@ -173,9 +173,17 @@ def test_ceo_abbreviation_finds_chief_executive_at_company(db_session: Session):
     db_session.add(Employment(person_id=person.id, company_id=company.id, title="Chief Executive Officer", status="current"))
     db_session.flush()
 
+    person.email = "satya.nadella@example.com"
+    person.phone = "+1-555-0002"
+    db_session.flush()
+
     by_role = search_people(db_session, q="CEO", company="Microsoft")
+    by_email_question = search_people(db_session, q="email of Satya Nadella")
     by_phrase = search_people(db_session, q="CEO of Microsoft")
     assert [item["full_name"] for item in by_role["items"]] == ["Satya Nadella"]
+    assert by_role["items"][0]["email"] == "satya.nadella@example.com"
+    assert by_role["items"][0]["phone"] == "+1-555-0002"
+    assert [item["full_name"] for item in by_email_question["items"]] == ["Satya Nadella"]
     assert [item["full_name"] for item in by_phrase["items"]] == ["Satya Nadella"]
 
 
@@ -205,6 +213,83 @@ def test_empty_match_returns_zero_and_does_not_name_a_person(db_session: Session
     assert provider.text_calls == 0
     assert "no indexed people match" in result.reply.lower()
     assert "Avery" not in result.reply
+    assert result.web_sources == []
+
+
+def test_gemini_searches_the_web_when_the_directory_has_no_match(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(
+        "app.modules.chat.router.settings",
+        Settings(chat_provider="gemini", gemini_api_key="test-gemini-key", gemini_model="gemini-3.8-flash"),
+    )
+
+    def fake_post(url: str, **kwargs):
+        body = kwargs["json"]
+        if body.get("tools"):
+            assert body["tools"] == [{"google_search": {}}]
+            assert "Who is the CEO of Synapse?" in body["contents"][0]["parts"][0]["text"]
+            text = "Public pages name Priya Shah as chief executive of Synapse."
+            payload = {
+                "candidates": [{
+                    "content": {"parts": [{"text": text}]},
+                    "groundingMetadata": {
+                        "groundingChunks": [
+                            {"web": {"uri": "https://example.com/synapse", "title": "Synapse leadership"}},
+                            {"web": {"uri": "https://example.com/synapse", "title": "Synapse leadership"}},
+                        ]
+                    },
+                }]
+            }
+            return httpx.Response(200, json=payload, request=httpx.Request("POST", url))
+        text = json.dumps({"tool": "search_people", "arguments": {"q": "CEO", "company": "Synapse"}})
+        payload = {"candidates": [{"content": {"parts": [{"text": text}]}}]}
+        return httpx.Response(200, json=payload, request=httpx.Request("POST", url))
+
+    with patch("app.modules.chat.providers.httpx.post", side_effect=fake_post):
+        res = client.post("/api/v1/chat", json={"message": "Who is the CEO of Synapse?"})
+
+    assert res.status_code == 200
+    data = res.json()
+    assert data["people"] == []
+    assert "Priya Shah" in data["reply"]
+    assert data["web_sources"] == [{"title": "Synapse leadership", "url": "https://example.com/synapse"}]
+
+
+def test_web_follow_up_includes_the_earlier_person(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(
+        "app.modules.chat.router.settings",
+        Settings(chat_provider="gemini", gemini_api_key="test-gemini-key", gemini_model="gemini-3.5-flash-lite"),
+    )
+    seen: list[str] = []
+
+    def fake_post(url: str, **kwargs):
+        body = kwargs["json"]
+        if body.get("tools"):
+            seen.append(body["contents"][0]["parts"][0]["text"])
+            payload = {
+                "candidates": [{
+                    "content": {"parts": [{"text": "The company page lists +1-555-0199 as the Creware office number."}]},
+                    "groundingMetadata": {"groundingChunks": [{"web": {"uri": "https://creware.asia/contact", "title": "Contact"}}]},
+                }]
+            }
+            return httpx.Response(200, json=payload, request=httpx.Request("POST", url))
+        text = json.dumps({"tool": "search_people", "arguments": {"q": "", "company": "Creware Technologies"}})
+        return httpx.Response(
+            200,
+            json={"candidates": [{"content": {"parts": [{"text": text}]}}]},
+            request=httpx.Request("POST", url),
+        )
+
+    history = [
+        {"role": "user", "content": "who is the ceo of creware technologies?"},
+        {"role": "assistant", "content": "Arpit Soni, Founder & CEO, Creware Technologies"},
+    ]
+    with patch("app.modules.chat.providers.httpx.post", side_effect=fake_post):
+        res = client.post("/api/v1/chat", json={"message": "can i get his number?", "history": history})
+
+    assert res.status_code == 200
+    assert "Arpit Soni" in seen[0]
+    assert "creware technologies" in seen[0].lower()
+    assert "+1-555-0199" in res.json()["reply"]
 
 
 def test_hallucinated_person_in_model_reply_is_replaced_with_db_fallback(db_session: Session):

@@ -18,6 +18,8 @@ class Person(Base):
     normalized_name: Mapped[str] = mapped_column(String(255), index=True)
     headline: Mapped[str | None] = mapped_column(String(255), nullable=True)
     location: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    phone: Mapped[str | None] = mapped_column(String(50), nullable=True)
     summary: Mapped[str | None] = mapped_column(Text(), nullable=True)
     jobs: Mapped[list['Employment']] = relationship(back_populates='person', cascade='all, delete-orphan')
     sources: Mapped[list['SourceObservation']] = relationship(back_populates='person', cascade='all, delete-orphan')

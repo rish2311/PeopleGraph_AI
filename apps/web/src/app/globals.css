@@ -29,6 +29,10 @@ header{display:flex;justify-content:space-between;align-items:center;gap:16px}
 .person{display:flex;gap:15px;align-items:center;background:#0c131e;border:1px solid var(--border);border-radius:10px;padding:16px}
 .person h3{margin:0 0 6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .person p{margin:0 0 7px;color:#cbd5e1}
+.person small{display:block}
+.person .contact{color:var(--text);margin-top:4px}
+.web-sources{list-style:none;padding:0;margin:12px 0 0;display:grid;gap:6px}
+.web-sources a{color:var(--accent);font-size:13px}
 .avatar{width:43px;height:43px;flex-shrink:0;border-radius:12px;background:#1d3c40;color:var(--accent);display:grid;place-items:center;font-weight:800}
 .reply-box{margin-top:24px;background:#0c131e;border:1px solid var(--border);border-radius:12px;padding:18px}
 .reply-meta{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}

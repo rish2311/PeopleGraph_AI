@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 
-type Person = { id: number; full_name: string; headline: string | null; location: string | null; current_company: string | null; source_count: number };
+type Person = { id: number; full_name: string; headline: string | null; location: string | null; email: string | null; phone: string | null; current_company: string | null; source_count: number };
 type SearchResult = { total: number; items: Person[] };
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000';
 
@@ -57,7 +57,8 @@ export default function Home() {
           <div>
             <h3>{p.full_name}</h3>
             <p>{p.headline || 'Role not available'} · {p.current_company || 'Employer unverified'}</p>
-            <small>{p.location || 'Location unavailable'} · {p.source_count} source observation(s)</small>
+            <small>{p.location || 'Location unavailable'}</small>
+            {(p.email || p.phone) && <small className="contact">{[p.email, p.phone].filter(Boolean).join(' · ')}</small>}
           </div>
         </article>)}
       </div>

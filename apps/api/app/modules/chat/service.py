@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings, settings as default_settings
 from app.modules.chat.providers import (
     ChatProvider,
+    GeminiProvider,
     ProviderUnavailableError,
     get_provider,
 )
@@ -17,6 +18,7 @@ from app.modules.chat.schemas import (
     ChatSourceOut,
     ChatToolOut,
     ChatTurn,
+    WebSourceOut,
     GetPersonArgs,
     ListCompaniesArgs,
     SearchPeopleArgs,
@@ -92,6 +94,14 @@ def is_small_talk(message: str) -> bool:
 
 _GREETING_FALLBACK = "Hi. Ask me about a person, a role, or a company in this directory."
 
+WEB_SEARCH_PROMPT = """The person is not in the local directory. Answer using Google Search.
+Use the earlier conversation to resolve words like "his", "her", or "their number".
+Search for the public details the user asked about: name, role, company, office address, and any phone or email printed on a public page.
+A published company phone or contact email counts. Say so if that is a company number rather than a personal mobile.
+Do not invent a phone number or email. If no page prints one, say that the public pages do not list it.
+If more than one company matches the name, name the company the pages refer to.
+"""
+
 REPLY_SYSTEM_PROMPT = """You are a grounded assistant for a local people directory.
 Write a concise answer using ONLY the database tool result provided below.
 
@@ -99,7 +109,8 @@ Strict rules:
 - Name ONLY people present in the tool result. Never invent or guess any person.
 - For "how many" questions, use the exact "total" number from the tool result.
 - If any record has "is_fictional": true, explicitly state that the record is fictional.
-- Do not invent email, phone, seniority, skills, education, or employment dates.
+- If the tool result includes an email or phone, state that exact value when the user asks for contact details. Never invent an email or phone that is not in the result.
+- Do not invent seniority, skills, education, or employment dates.
 - If information is missing from the tool result, say it is not recorded.
 """
 
@@ -195,7 +206,7 @@ def is_reply_grounded(
     """Return False if the reply appears to name a person absent from the tool result."""
     allowed_blob_parts: list[str] = []
     for p in people:
-        for key in ("full_name", "headline", "location", "current_company", "summary"):
+        for key in ("full_name", "headline", "location", "email", "phone", "current_company", "summary"):
             val = p.get(key)
             if isinstance(val, str):
                 allowed_blob_parts.append(val)
@@ -250,7 +261,9 @@ def _build_fallback_reply(
         company = p.get("current_company") or "Employer unverified"
         location = p.get("location") or "Location unavailable"
         tag = " [fictional]" if p.get("is_fictional") else ""
-        lines.append(f"{p['full_name']} — {role} at {company} ({location}){tag}")
+        contact = ", ".join(part for part in (p.get("email"), p.get("phone")) if part)
+        contact_text = f"; {contact}" if contact else ""
+        lines.append(f"{p['full_name']} — {role} at {company} ({location}){contact_text}{tag}")
 
     summary = f"Found {total} indexed record(s): " + "; ".join(lines) + "."
     if has_fictional:
@@ -360,7 +373,21 @@ def run_chat(
 
     has_fictional = any(p.get("is_fictional") for p in people_rows)
 
-    # Deterministic empty-match reply so an empty result never invents a person
+    # Nothing in the directory. Gemini may answer from Google Search. Ollama stays on the directory.
+    if tool_name == "search_people" and tool_result["total"] == 0 and isinstance(active_provider, GeminiProvider):
+        web_reply, web_pages = active_provider.search_web(
+            WEB_SEARCH_PROMPT,
+            _format_history(history or []) + f"Latest question: {message}",
+        )
+        return ChatResponse(
+            reply=web_reply,
+            people=[],
+            sources=[],
+            web_sources=[WebSourceOut(**page) for page in web_pages],
+            tool=ChatToolOut(name=tool_name, arguments=tool_args),
+            provider=active_provider.name,
+            has_fictional_data=False,
+        )
     if tool_name == "search_people" and tool_result["total"] == 0:
         reply = _build_fallback_reply(tool_name, tool_result, has_fictional=False)
     elif tool_name == "list_companies" and not company_rows:

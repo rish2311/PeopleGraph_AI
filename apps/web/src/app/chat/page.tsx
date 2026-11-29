@@ -7,14 +7,19 @@ type ChatPerson = {
   full_name: string;
   headline: string | null;
   location: string | null;
+  email: string | null;
+  phone: string | null;
   current_company: string | null;
   source_count: number;
   is_fictional: boolean;
 };
 
+type WebSource = { title: string; url: string };
+
 type ChatResponse = {
   reply: string;
   people: ChatPerson[];
+  web_sources?: WebSource[];
   provider: 'ollama' | 'gemini';
   has_fictional_data: boolean;
 };
@@ -184,6 +189,18 @@ function AssistantMessage({ msg }: { msg: Message }) {
     <div className="msg msg-assistant">
       <p className="reply-text">{d.reply}</p>
 
+      {(d.web_sources?.length ?? 0) > 0 && (
+        <ul className="web-sources">
+          {d.web_sources!.map((source) => (
+            <li key={source.url}>
+              <a href={source.url} target="_blank" rel="noreferrer">
+                {source.title}
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
+
       {d.people.length > 0 && (
         <div className="results">
           {d.people.map((p) => {
@@ -195,6 +212,7 @@ function AssistantMessage({ msg }: { msg: Message }) {
                   <h3>{p.full_name}</h3>
                   {subtitle && <p>{subtitle}</p>}
                   {p.location && <small>{p.location}</small>}
+                  {(p.email || p.phone) && <small className="contact">{[p.email, p.phone].filter(Boolean).join(' · ')}</small>}
                 </div>
               </article>
             );

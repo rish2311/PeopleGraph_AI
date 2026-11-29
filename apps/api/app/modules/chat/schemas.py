@@ -50,6 +50,8 @@ class ChatPersonOut(BaseModel):
     full_name: str
     headline: str | None
     location: str | None
+    email: str | None = None
+    phone: str | None = None
     current_company: str | None
     source_count: int
     is_fictional: bool = False
@@ -61,6 +63,11 @@ class ChatSourceOut(BaseModel):
     reference: str
 
 
+class WebSourceOut(BaseModel):
+    title: str
+    url: str
+
+
 class ChatToolOut(BaseModel):
     name: Literal["search_people", "get_person", "list_companies", "respond"]
     arguments: dict[str, Any]
@@ -70,6 +77,7 @@ class ChatResponse(BaseModel):
     reply: str
     people: list[ChatPersonOut]
     sources: list[ChatSourceOut]
+    web_sources: list[WebSourceOut] = Field(default_factory=list)
     tool: ChatToolOut
     provider: Literal["ollama", "gemini"]
     has_fictional_data: bool = False

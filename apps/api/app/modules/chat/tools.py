@@ -23,6 +23,7 @@ def is_fictional_person(sources: list[SourceObservation]) -> bool:
 _STOPWORDS = {
     "a", "an", "the", "of", "at", "in", "for", "and", "or", "to",
     "who", "is", "are", "was", "what", "which", "does", "do",
+    "email", "mail", "phone", "number", "contact", "mobile",
 }
 # Short titles people type, matched against the full title stored on the profile.
 _ROLE_ALIASES = {
@@ -110,6 +111,8 @@ def search_people(
                 "full_name": person.full_name,
                 "headline": person.headline,
                 "location": person.location,
+                "email": person.email,
+                "phone": person.phone,
                 "current_company": current_company,
                 "source_count": len(person.sources),
                 "is_fictional": is_fictional_person(person.sources),
@@ -146,6 +149,8 @@ def get_person(
         "full_name": person.full_name,
         "headline": person.headline,
         "location": person.location,
+        "email": person.email,
+        "phone": person.phone,
         "summary": person.summary,
         "is_fictional": is_fictional_person(person.sources),
         "employment": [
