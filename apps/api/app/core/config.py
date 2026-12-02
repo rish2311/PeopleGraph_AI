@@ -1,4 +1,30 @@
+from pathlib import Path
+
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# apps/api/app/core/config.py -> repository root. The API process is started
+# from apps/api and must not load the rest of the root .env (its DATABASE_URL
+# points at the Compose hostname). The Crustdata key is the exception.
+_REPO_ROOT = Path(__file__).resolve().parents[4]
+
+
+def _crustdata_key_from_root_env() -> str:
+    path = _REPO_ROOT / ".env"
+    if not path.is_file():
+        return ""
+    found = ""
+    for raw in path.read_text().splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        name, value = line.split("=", 1)
+        if name.strip() not in {"CRUSTDATA_API_KEY", "CRUST_DATA_API_KEY"}:
+            continue
+        found = value.strip().strip('"').strip("'")
+        if name.strip() == "CRUSTDATA_API_KEY" and found:
+            return found
+    return found
 
 
 class Settings(BaseSettings):
@@ -13,7 +39,15 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
     chat_timeout_seconds: float = 30.0
 
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    # Used when a Gemini chat misses the local index. Empty skips the call.
+    crustdata_api_key: str = Field(
+        default_factory=_crustdata_key_from_root_env,
+        validation_alias=AliasChoices("CRUSTDATA_API_KEY", "CRUST_DATA_API_KEY"),
+    )
+    crustdata_base_url: str = "https://api.crustdata.com"
+    crustdata_api_version: str = "2025-11-01"
+
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", populate_by_name=True)
 
 
 settings = Settings()

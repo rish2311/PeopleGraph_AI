@@ -15,10 +15,24 @@ type ChatPerson = {
 
 type WebSource = { title: string; url: string };
 
+type ExternalPerson = {
+  crustdata_person_id: number | null;
+  full_name: string;
+  headline: string | null;
+  current_title: string | null;
+  location: string | null;
+  profile_url: string | null;
+  email?: string | null;
+  email_status?: string | null;
+  phone?: string | null;
+  source: 'crustdata';
+};
+
 type ChatResponse = {
   reply: string;
   people: ChatPerson[];
   web_sources?: WebSource[];
+  external_people?: ExternalPerson[];
   provider: 'ollama' | 'gemini';
   has_fictional_data: boolean;
 };
@@ -166,6 +180,44 @@ function AssistantMessage({ msg }: { msg: Message }) {
   return (
     <div className="msg msg-assistant">
       <p className="reply-text">{d.reply}</p>
+
+      {(d.external_people?.length ?? 0) > 0 && (
+        <div className="results">
+          <span className="badge-muted">From Crustdata, not in this database</span>
+          {d.external_people!.map((p, index) => {
+            const subtitle = [p.current_title || p.headline].filter(Boolean).join('');
+            return (
+              <article className="person" key={p.crustdata_person_id ?? `${p.full_name}-${index}`}>
+                <div className="avatar">
+                  {p.full_name
+                    .split(' ')
+                    .map((w) => w[0])
+                    .slice(0, 2)
+                    .join('')}
+                </div>
+                <div>
+                  <h3>{p.full_name}</h3>
+                  {subtitle && <p>{subtitle}</p>}
+                  {p.location && <small>{p.location}</small>}
+                  {(p.email || p.phone) && (
+                    <small className="contact">
+                      {[p.email, p.phone].filter(Boolean).join(' · ')}
+                      {p.email_status ? ` (${p.email_status})` : ''}
+                    </small>
+                  )}
+                  {p.profile_url && (
+                    <small className="contact">
+                      <a href={p.profile_url} target="_blank" rel="noreferrer">
+                        Profile
+                      </a>
+                    </small>
+                  )}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
 
       {(d.web_sources?.length ?? 0) > 0 && (
         <ul className="web-sources">

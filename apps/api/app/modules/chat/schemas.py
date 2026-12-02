@@ -68,6 +68,21 @@ class WebSourceOut(BaseModel):
     url: str
 
 
+class ExternalPersonOut(BaseModel):
+    """A person returned by Crustdata. Not a row in the local index."""
+
+    crustdata_person_id: int | None = None
+    full_name: str
+    headline: str | None = None
+    current_title: str | None = None
+    location: str | None = None
+    profile_url: str | None = None
+    email: str | None = None
+    email_status: str | None = None
+    phone: str | None = None
+    source: Literal["crustdata"] = "crustdata"
+
+
 class ChatToolOut(BaseModel):
     name: Literal["search_people", "get_person", "list_companies", "respond"]
     arguments: dict[str, Any]
@@ -78,6 +93,7 @@ class ChatResponse(BaseModel):
     people: list[ChatPersonOut]
     sources: list[ChatSourceOut]
     web_sources: list[WebSourceOut] = Field(default_factory=list)
+    external_people: list[ExternalPersonOut] = Field(default_factory=list)
     tool: ChatToolOut
     provider: Literal["ollama", "gemini"]
     has_fictional_data: bool = False

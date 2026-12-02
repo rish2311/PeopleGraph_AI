@@ -219,7 +219,12 @@ def test_empty_match_returns_zero_and_does_not_name_a_person(db_session: Session
 def test_gemini_searches_the_web_when_the_directory_has_no_match(client: TestClient, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(
         "app.modules.chat.router.settings",
-        Settings(chat_provider="gemini", gemini_api_key="test-gemini-key", gemini_model="gemini-3.8-flash"),
+        Settings(
+            chat_provider="gemini",
+            gemini_api_key="test-gemini-key",
+            gemini_model="gemini-3.8-flash",
+            crustdata_api_key="",
+        ),
     )
 
     def fake_post(url: str, **kwargs):
@@ -257,7 +262,12 @@ def test_gemini_searches_the_web_when_the_directory_has_no_match(client: TestCli
 def test_web_follow_up_includes_the_earlier_person(client: TestClient, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(
         "app.modules.chat.router.settings",
-        Settings(chat_provider="gemini", gemini_api_key="test-gemini-key", gemini_model="gemini-3.5-flash-lite"),
+        Settings(
+            chat_provider="gemini",
+            gemini_api_key="test-gemini-key",
+            gemini_model="gemini-3.5-flash-lite",
+            crustdata_api_key="",
+        ),
     )
     seen: list[str] = []
 
@@ -429,6 +439,391 @@ def test_chat_endpoint_422_on_empty_message_or_invalid_tool_call(client: TestCli
     with patch("app.modules.chat.providers.httpx.post", side_effect=fake_bad_tool):
         res_bad = client.post("/api/v1/chat", json={"message": "Show all rows"})
     assert res_bad.status_code == 422
+
+
+def _patch_chat_http(fake_post):
+    return (
+        patch("app.modules.chat.providers.httpx.post", side_effect=fake_post),
+        patch("app.modules.crustdata.client.httpx.post", side_effect=fake_post),
+    )
+
+
+def test_gemini_asks_crustdata_before_web_search(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(
+        "app.modules.chat.router.settings",
+        Settings(
+            chat_provider="gemini",
+            gemini_api_key="test-gemini-key",
+            gemini_model="gemini-3.8-flash",
+            crustdata_api_key="test-crustdata-key",
+        ),
+    )
+    seen_urls: list[str] = []
+
+    def fake_post(url: str, **kwargs):
+        seen_urls.append(url)
+        if "api.crustdata.com" in url:
+            assert kwargs["headers"]["Authorization"] == "Bearer test-crustdata-key"
+            assert kwargs["headers"]["x-api-version"] == "2025-11-01"
+            assert url.endswith("/person/search")
+            body = kwargs["json"]
+            assert body["limit"] == 10
+            assert body["fields"] == ["basic_profile", "social_handles"]
+            by_field = {item["field"]: item for item in body["filters"]["conditions"] if "field" in item}
+            assert by_field["experience.employment_details.current.company_name"]["type"] == "(.)"
+            assert by_field["experience.employment_details.current.company_name"]["value"] == "Synapse"
+            title_group = next(item for item in body["filters"]["conditions"] if item.get("op") == "or")
+            values = {(leaf["field"], leaf["value"]) for leaf in title_group["conditions"]}
+            assert ("experience.employment_details.current.title", "CEO") in values
+            assert ("experience.employment_details.current.title", "Founder") in values
+            assert ("basic_profile.headline", "CEO") in values
+            return httpx.Response(
+                200,
+                json={
+                    "profiles": [
+                        {
+                            "crustdata_person_id": 42,
+                            "basic_profile": {
+                                "name": "Priya Shah",
+                                "headline": "Chief Executive Officer",
+                                "current_title": "Chief Executive Officer",
+                                "location": "Bengaluru",
+                            },
+                            "social_handles": {
+                                "professional_network_identifier": {
+                                    "profile_url": "https://www.linkedin.com/in/priya-shah"
+                                }
+                            },
+                        }
+                    ],
+                    "next_cursor": "do-not-follow",
+                    "total_count": 1,
+                },
+                request=httpx.Request("POST", url),
+            )
+
+        assert "generativelanguage.googleapis.com" in url
+        body = kwargs["json"]
+        assert "tools" not in body
+        system = body["system_instruction"]["parts"][0]["text"]
+        if "tool router" in system:
+            text = json.dumps({"tool": "search_people", "arguments": {"q": "CEO", "company": "Synapse"}})
+        elif "external dataset" in system and "Crustdata result" not in system:
+            text = json.dumps(
+                {
+                    "name": "",
+                    "company": "Synapse",
+                    "title": "Chief Executive Officer",
+                    "country": "",
+                    "city": "",
+                }
+            )
+        else:
+            text = (
+                "Priya Shah is Chief Executive Officer in Bengaluru. "
+                "This profile is from Crustdata and is not in this database."
+            )
+        return httpx.Response(
+            200,
+            json={"candidates": [{"content": {"parts": [{"text": text}]}}]},
+            request=httpx.Request("POST", url),
+        )
+
+    with _patch_chat_http(fake_post)[0], _patch_chat_http(fake_post)[1]:
+        res = client.post("/api/v1/chat", json={"message": "Who is the CEO of Synapse?"})
+
+    assert res.status_code == 200
+    data = res.json()
+    assert data["people"] == []
+    assert data["web_sources"] == []
+    assert data["external_people"][0]["full_name"] == "Priya Shah"
+    assert data["external_people"][0]["source"] == "crustdata"
+    assert "Priya Shah" in data["reply"]
+    assert "not in this database" in data["reply"].lower()
+    assert any(url.endswith("/person/search") for url in seen_urls)
+    assert not any("/person/enrich" in url or "/person/contact" in url for url in seen_urls)
+    assert not any("google_search" in url for url in seen_urls)
+
+
+def test_contact_follow_up_says_when_email_was_not_found(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(
+        "app.modules.chat.router.settings",
+        Settings(
+            chat_provider="gemini",
+            gemini_api_key="test-gemini-key",
+            gemini_model="gemini-3.8-flash",
+            crustdata_api_key="test-crustdata-key",
+        ),
+    )
+
+    def fake_post(url: str, **kwargs):
+        if url.endswith("/person/search"):
+            return httpx.Response(
+                200,
+                json={
+                    "profiles": [
+                        {
+                            "crustdata_person_id": 7,
+                            "basic_profile": {
+                                "name": "Afreen Ansari",
+                                "headline": "Full-stack Developer",
+                                "current_title": "Full-stack Developer",
+                                "location": "Ahmedabad",
+                            },
+                            "social_handles": {
+                                "professional_network_identifier": {
+                                    "profile_url": "https://www.linkedin.com/in/afreen"
+                                }
+                            },
+                        }
+                    ],
+                    "total_count": 1,
+                    "next_cursor": None,
+                },
+                request=httpx.Request("POST", url),
+            )
+        if url.endswith("/person/contact/enrich"):
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "matched_on": 7,
+                        "matches": [{"person_data": {"crustdata_person_id": 7, "contact": {"business_emails": []}}}],
+                    }
+                ],
+                request=httpx.Request("POST", url),
+            )
+
+        body = kwargs["json"]
+        system = body["system_instruction"]["parts"][0]["text"]
+        if "tool router" in system:
+            text = json.dumps({"tool": "search_people", "arguments": {"q": "Afreen Ansari", "company": ""}})
+        elif "external dataset" in system and "Crustdata result" not in system:
+            text = json.dumps({"name": "Afreen Ansari", "company": "", "title": "", "country": "", "city": ""})
+        else:
+            text = "Afreen Ansari is a Full-stack Developer in Ahmedabad."
+        return httpx.Response(
+            200,
+            json={"candidates": [{"content": {"parts": [{"text": text}]}}]},
+            request=httpx.Request("POST", url),
+        )
+
+    with _patch_chat_http(fake_post)[0], _patch_chat_http(fake_post)[1]:
+        res = client.post(
+            "/api/v1/chat",
+            json={
+                "message": "i need email",
+                "history": [
+                    {"role": "user", "content": "who is Afreen Ansari"},
+                    {
+                        "role": "assistant",
+                        "content": "Afreen Ansari — Full-stack Developer. This profile is from Crustdata.",
+                    },
+                ],
+            },
+        )
+
+    assert res.status_code == 200
+    data = res.json()
+    assert data["external_people"][0]["full_name"] == "Afreen Ansari"
+    assert data["external_people"][0]["email"] is None
+    assert data["reply"] == "Crustdata did not find an email for Afreen Ansari."
+
+
+def test_contact_follow_up_enriches_only_one_crustdata_person(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(
+        "app.modules.chat.router.settings",
+        Settings(
+            chat_provider="gemini",
+            gemini_api_key="test-gemini-key",
+            gemini_model="gemini-3.8-flash",
+            crustdata_api_key="test-crustdata-key",
+        ),
+    )
+    seen_urls: list[str] = []
+
+    def fake_post(url: str, **kwargs):
+        seen_urls.append(url)
+        if url.endswith("/person/search"):
+            return httpx.Response(
+                200,
+                json={
+                    "profiles": [
+                        {
+                            "crustdata_person_id": 42,
+                            "basic_profile": {
+                                "name": "Arpit Soni",
+                                "headline": "CEO & Founder, Creware Technologies",
+                                "current_title": "Founder",
+                                "location": "Bengaluru",
+                            },
+                            "social_handles": {
+                                "professional_network_identifier": {
+                                    "profile_url": "https://www.linkedin.com/in/arpit-soni"
+                                }
+                            },
+                        }
+                    ],
+                    "total_count": 1,
+                    "next_cursor": None,
+                },
+                request=httpx.Request("POST", url),
+            )
+        if url.endswith("/person/contact/enrich"):
+            body = kwargs["json"]
+            assert body["crustdata_person_ids"] == [42]
+            assert body["fields"] == ["contact.business_emails"]
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "matched_on": 42,
+                        "matches": [
+                            {
+                                "person_data": {
+                                    "crustdata_person_id": 42,
+                                    "contact": {
+                                        "business_emails": [
+                                            {"email": "arpit@creware.asia", "status": "deliverable"}
+                                        ]
+                                    },
+                                }
+                            }
+                        ],
+                    }
+                ],
+                request=httpx.Request("POST", url),
+            )
+
+        body = kwargs["json"]
+        assert "tools" not in body
+        system = body["system_instruction"]["parts"][0]["text"]
+        if "tool router" in system:
+            text = json.dumps({"tool": "search_people", "arguments": {"q": "Arpit Soni", "company": "Creware Technologies"}})
+        elif "external dataset" in system and "Crustdata result" not in system:
+            text = json.dumps(
+                {"name": "Arpit Soni", "company": "Creware Technologies", "title": "", "country": "", "city": ""}
+            )
+        else:
+            text = (
+                "Arpit Soni's business email is arpit@creware.asia. "
+                "This profile is from Crustdata and is not in this database."
+            )
+        return httpx.Response(
+            200,
+            json={"candidates": [{"content": {"parts": [{"text": text}]}}]},
+            request=httpx.Request("POST", url),
+        )
+
+    history = [
+        {"role": "user", "content": "Who is the CEO of creware technologies?"},
+        {"role": "assistant", "content": "Arpit Soni — Founder at Creware Technologies. From Crustdata."},
+    ]
+    with _patch_chat_http(fake_post)[0], _patch_chat_http(fake_post)[1]:
+        res = client.post(
+            "/api/v1/chat",
+            json={"message": "what is his email?", "history": history},
+        )
+
+    assert res.status_code == 200
+    data = res.json()
+    assert data["web_sources"] == []
+    assert len(data["external_people"]) == 1
+    assert data["external_people"][0]["full_name"] == "Arpit Soni"
+    assert data["external_people"][0]["email"] == "arpit@creware.asia"
+    assert "arpit@creware.asia" in data["reply"]
+    assert any(url.endswith("/person/search") for url in seen_urls)
+    assert any(url.endswith("/person/contact/enrich") for url in seen_urls)
+
+
+def test_empty_crustdata_result_falls_through_to_web_search(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(
+        "app.modules.chat.router.settings",
+        Settings(
+            chat_provider="gemini",
+            gemini_api_key="test-gemini-key",
+            gemini_model="gemini-3.8-flash",
+            crustdata_api_key="test-crustdata-key",
+        ),
+    )
+
+    def fake_post(url: str, **kwargs):
+        if "api.crustdata.com" in url:
+            return httpx.Response(
+                200,
+                json={"profiles": [], "next_cursor": None, "total_count": 0},
+                request=httpx.Request("POST", url),
+            )
+        body = kwargs["json"]
+        if body.get("tools"):
+            payload = {
+                "candidates": [{
+                    "content": {"parts": [{"text": "Public pages name Priya Shah as chief executive of Synapse."}]},
+                    "groundingMetadata": {
+                        "groundingChunks": [{"web": {"uri": "https://example.com/synapse", "title": "Synapse leadership"}}]
+                    },
+                }]
+            }
+            return httpx.Response(200, json=payload, request=httpx.Request("POST", url))
+        system = body["system_instruction"]["parts"][0]["text"]
+        if "tool router" in system:
+            text = json.dumps({"tool": "search_people", "arguments": {"q": "CEO", "company": "Synapse"}})
+        else:
+            text = json.dumps({"name": "", "company": "Synapse", "title": "Chief Executive Officer", "country": "", "city": ""})
+        return httpx.Response(
+            200,
+            json={"candidates": [{"content": {"parts": [{"text": text}]}}]},
+            request=httpx.Request("POST", url),
+        )
+
+    with _patch_chat_http(fake_post)[0], _patch_chat_http(fake_post)[1]:
+        res = client.post("/api/v1/chat", json={"message": "Who is the CEO of Synapse?"})
+
+    assert res.status_code == 200
+    data = res.json()
+    assert data["external_people"] == []
+    assert data["web_sources"] == [{"title": "Synapse leadership", "url": "https://example.com/synapse"}]
+    assert "Priya Shah" in data["reply"]
+
+
+def test_crustdata_credit_error_is_shown_and_does_not_search_the_web(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(
+        "app.modules.chat.router.settings",
+        Settings(
+            chat_provider="gemini",
+            gemini_api_key="test-gemini-key",
+            gemini_model="gemini-3.8-flash",
+            crustdata_api_key="test-crustdata-key",
+        ),
+    )
+
+    def fake_post(url: str, **kwargs):
+        if "api.crustdata.com" in url:
+            return httpx.Response(
+                402,
+                json={"error": {"message": "Insufficient credits."}},
+                request=httpx.Request("POST", url),
+            )
+        body = kwargs["json"]
+        assert "tools" not in body
+        system = body["system_instruction"]["parts"][0]["text"]
+        if "tool router" in system:
+            text = json.dumps({"tool": "search_people", "arguments": {"q": "CEO", "company": "Synapse"}})
+        else:
+            text = json.dumps({"name": "", "company": "Synapse", "title": "Chief Executive Officer", "country": "", "city": ""})
+        return httpx.Response(
+            200,
+            json={"candidates": [{"content": {"parts": [{"text": text}]}}]},
+            request=httpx.Request("POST", url),
+        )
+
+    with _patch_chat_http(fake_post)[0], _patch_chat_http(fake_post)[1]:
+        res = client.post("/api/v1/chat", json={"message": "Who is the CEO of Synapse?"})
+
+    assert res.status_code == 200
+    assert res.json()["people"] == []
+    assert res.json()["web_sources"] == []
+    assert "Insufficient credits" in res.json()["reply"]
 
 
 def test_people_search_succeeds_when_chat_model_not_running(client: TestClient, monkeypatch: pytest.MonkeyPatch):

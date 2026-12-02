@@ -40,6 +40,7 @@ header{display:flex;justify-content:space-between;align-items:center;gap:16px}
 .person p{margin:0 0 7px;color:#cbd5e1}
 .person small{display:block}
 .person .contact{color:var(--text);margin-top:4px}
+.person a{color:var(--accent)}
 .web-sources{list-style:none;padding:0;margin:12px 0 0;display:grid;gap:6px}
 .web-sources a{color:var(--accent);font-size:13px}
 .avatar{width:43px;height:43px;flex-shrink:0;border-radius:12px;background:#1d3c40;color:var(--accent);display:grid;place-items:center;font-weight:800}
