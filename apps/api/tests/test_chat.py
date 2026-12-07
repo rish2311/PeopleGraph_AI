@@ -257,6 +257,7 @@ def test_gemini_searches_the_web_when_the_directory_has_no_match(client: TestCli
     assert data["people"] == []
     assert "Priya Shah" in data["reply"]
     assert data["web_sources"] == [{"title": "Synapse leadership", "url": "https://example.com/synapse"}]
+    assert data["data_origin"] == "gemini"
 
 
 def test_web_follow_up_includes_the_earlier_person(client: TestClient, monkeypatch: pytest.MonkeyPatch):
@@ -538,6 +539,7 @@ def test_gemini_asks_crustdata_before_web_search(client: TestClient, monkeypatch
     assert data["web_sources"] == []
     assert data["external_people"][0]["full_name"] == "Priya Shah"
     assert data["external_people"][0]["source"] == "crustdata"
+    assert data["data_origin"] == "crustdata"
     assert "Priya Shah" in data["reply"]
     assert "not in this database" in data["reply"].lower()
     assert any(url.endswith("/person/search") for url in seen_urls)
@@ -783,6 +785,7 @@ def test_empty_crustdata_result_falls_through_to_web_search(client: TestClient, 
     data = res.json()
     assert data["external_people"] == []
     assert data["web_sources"] == [{"title": "Synapse leadership", "url": "https://example.com/synapse"}]
+    assert data["data_origin"] == "gemini"
     assert "Priya Shah" in data["reply"]
 
 
@@ -833,3 +836,56 @@ def test_people_search_succeeds_when_chat_model_not_running(client: TestClient, 
     data = res.json()
     assert data["total"] == 1
     assert data["items"][0]["full_name"] == "Avery Demo"
+
+
+def test_enrich_contact_endpoint_returns_business_email(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(
+        "app.modules.chat.router.settings",
+        Settings(crustdata_api_key="test-crustdata-key"),
+    )
+
+    def fake_post(url: str, **kwargs):
+        assert url.endswith("/person/contact/enrich")
+        assert kwargs["json"]["crustdata_person_ids"] == [42]
+        assert kwargs["json"]["fields"] == ["contact.business_emails"]
+        return httpx.Response(
+            200,
+            json=[
+                {
+                    "matched_on": 42,
+                    "matches": [
+                        {
+                            "person_data": {
+                                "crustdata_person_id": 42,
+                                "contact": {
+                                    "business_emails": [
+                                        {"email": "arpit@creware.asia", "status": "Verified"}
+                                    ]
+                                },
+                            }
+                        }
+                    ],
+                }
+            ],
+            request=httpx.Request("POST", url),
+        )
+
+    with patch("app.modules.crustdata.client.httpx.post", side_effect=fake_post):
+        res = client.post("/api/v1/chat/enrich-contact", json={"crustdata_person_id": 42})
+
+    assert res.status_code == 200
+    assert res.json() == {
+        "crustdata_person_id": 42,
+        "email": "arpit@creware.asia",
+        "email_status": "Verified",
+        "phone": None,
+    }
+
+
+def test_enrich_contact_endpoint_requires_person_or_url(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(
+        "app.modules.chat.router.settings",
+        Settings(crustdata_api_key="test-crustdata-key"),
+    )
+    res = client.post("/api/v1/chat/enrich-contact", json={})
+    assert res.status_code == 422

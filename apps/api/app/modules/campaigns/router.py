@@ -1,0 +1,218 @@
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.db.models import User
+from app.db.session import get_db
+from app.modules.auth.deps import get_current_user
+from app.modules.campaigns.executions import (
+    ExecutionError,
+    dispatch_executions_concurrently,
+    get_campaign_execution,
+    list_campaign_executions,
+    queue_campaign_executions,
+    queue_member_execution,
+)
+from app.modules.campaigns.schemas import (
+    AddCampaignMemberRequest,
+    CampaignCreateRequest,
+    CampaignDetailOut,
+    CampaignExecutionOut,
+    CampaignListOut,
+    CampaignMemberResponse,
+    CampaignOut,
+    CampaignUpdateRequest,
+    ExecutionListOut,
+    RunCampaignOut,
+    TriggerExecutionsRequest,
+)
+from app.modules.campaigns.service import (
+    CampaignError,
+    add_lead_to_campaign,
+    create_campaign,
+    delete_campaign,
+    get_campaign_detail,
+    list_campaigns_for_user,
+    remove_campaign_member,
+    update_campaign,
+)
+
+router = APIRouter(prefix="/campaigns", tags=["campaigns"])
+
+
+@router.get("", response_model=CampaignListOut)
+def list_campaigns(
+    q: str = Query("", max_length=120),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> CampaignListOut:
+    items = list_campaigns_for_user(db, user, q=q)
+    return CampaignListOut(total=len(items), items=items)
+
+
+@router.post("", response_model=CampaignOut, status_code=201)
+def create_campaign_endpoint(
+    payload: CampaignCreateRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> CampaignOut:
+    try:
+        return create_campaign(db, user, payload)
+    except CampaignError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+
+@router.get("/{campaign_id}", response_model=CampaignDetailOut)
+def get_campaign(
+    campaign_id: int,
+    q: str = Query("", max_length=120),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> CampaignDetailOut:
+    try:
+        campaign, members = get_campaign_detail(db, user, campaign_id, q=q)
+    except CampaignError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    return CampaignDetailOut(campaign=campaign, members=members)
+
+
+@router.patch("/{campaign_id}", response_model=CampaignOut)
+def patch_campaign(
+    campaign_id: int,
+    payload: CampaignUpdateRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> CampaignOut:
+    try:
+        return update_campaign(db, user, campaign_id, payload)
+    except CampaignError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+
+@router.delete("/{campaign_id}", status_code=204)
+def remove_campaign(
+    campaign_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> None:
+    try:
+        delete_campaign(db, user, campaign_id)
+    except CampaignError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+
+@router.get("/{campaign_id}/executions", response_model=ExecutionListOut)
+def list_executions(
+    campaign_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> ExecutionListOut:
+    try:
+        return list_campaign_executions(db, user, campaign_id)
+    except ExecutionError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+
+@router.get("/{campaign_id}/executions/{execution_id}", response_model=CampaignExecutionOut)
+def get_execution(
+    campaign_id: int,
+    execution_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> CampaignExecutionOut:
+    try:
+        return get_campaign_execution(db, user, campaign_id, execution_id)
+    except ExecutionError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+
+@router.post("/{campaign_id}/run", response_model=RunCampaignOut)
+def run_campaign_endpoint(
+    campaign_id: int,
+    background_tasks: BackgroundTasks,
+    payload: TriggerExecutionsRequest | None = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> RunCampaignOut:
+    try:
+        result = queue_campaign_executions(db, user, campaign_id, payload, cfg=settings)
+    except ExecutionError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    if result.execution_ids:
+        background_tasks.add_task(dispatch_executions_concurrently, result.execution_ids, cfg=settings)
+    return result
+
+
+@router.post("/{campaign_id}/members", response_model=CampaignMemberResponse, status_code=201)
+def add_member(
+    campaign_id: int,
+    payload: AddCampaignMemberRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> CampaignMemberResponse:
+    try:
+        member = add_lead_to_campaign(db, user, campaign_id, payload.person_id)
+    except CampaignError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    return CampaignMemberResponse(
+        member_id=member.id,
+        campaign_id=member.campaign_id,
+        person_id=member.person_id,
+        message="Lead added to campaign.",
+    )
+
+
+@router.post(
+    "/{campaign_id}/members/{member_id}/generate-email",
+    response_model=CampaignExecutionOut,
+)
+def generate_email_endpoint(
+    campaign_id: int,
+    member_id: int,
+    force: bool = Query(False),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> CampaignExecutionOut:
+    try:
+        return queue_member_execution(db, user, campaign_id, member_id, force=force, cfg=settings)
+    except ExecutionError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+
+@router.post(
+    "/{campaign_id}/executions/{execution_id}/retry",
+    response_model=CampaignExecutionOut,
+)
+def retry_execution(
+    campaign_id: int,
+    execution_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> CampaignExecutionOut:
+    try:
+        current = get_campaign_execution(db, user, campaign_id, execution_id)
+        if current.status != "failed" or not current.retryable:
+            raise ExecutionError("Only retryable failed executions can be retried.", status_code=400)
+        return queue_member_execution(
+            db,
+            user,
+            campaign_id,
+            current.member_id,
+            force=True,
+            cfg=settings,
+        )
+    except ExecutionError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+
+@router.delete("/{campaign_id}/members/{member_id}", status_code=204)
+def delete_member(
+    campaign_id: int,
+    member_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> None:
+    try:
+        remove_campaign_member(db, user, campaign_id, member_id)
+    except CampaignError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc

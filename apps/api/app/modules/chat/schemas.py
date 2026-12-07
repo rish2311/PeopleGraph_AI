@@ -1,5 +1,5 @@
 from typing import Any, Literal
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class ChatTurn(BaseModel):
@@ -83,6 +83,32 @@ class ExternalPersonOut(BaseModel):
     source: Literal["crustdata"] = "crustdata"
 
 
+class EnrichContactRequest(BaseModel):
+    crustdata_person_id: int | None = Field(default=None, ge=1)
+    profile_url: str | None = Field(default=None, max_length=500)
+
+    @field_validator("profile_url")
+    @classmethod
+    def strip_profile_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+    @model_validator(mode="after")
+    def require_person_or_url(self) -> "EnrichContactRequest":
+        if self.crustdata_person_id is None and not self.profile_url:
+            raise ValueError("Provide crustdata_person_id or profile_url.")
+        return self
+
+
+class EnrichContactOut(BaseModel):
+    crustdata_person_id: int | None = None
+    email: str | None = None
+    email_status: str | None = None
+    phone: str | None = None
+
+
 class ChatToolOut(BaseModel):
     name: Literal["search_people", "get_person", "list_companies", "respond"]
     arguments: dict[str, Any]
@@ -96,4 +122,6 @@ class ChatResponse(BaseModel):
     external_people: list[ExternalPersonOut] = Field(default_factory=list)
     tool: ChatToolOut
     provider: Literal["ollama", "gemini"]
+    # Where the answer content came from (not just which LLM phrased it).
+    data_origin: Literal["directory", "crustdata", "gemini", "ollama"]
     has_fictional_data: bool = False
