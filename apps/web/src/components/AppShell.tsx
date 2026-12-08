@@ -4,10 +4,11 @@ import { useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Bell, ChevronDown, LogOut, Megaphone, Menu, Network, PanelLeftClose, PanelLeftOpen, Settings2, Target, UserRound, Users, X } from 'lucide-react';
+import ThemeToggle from '@/components/ThemeToggle';
 import type { AuthUser } from '@/lib/api';
 import { clearSession, getSessionUser, userDisplayName, userInitials } from '@/lib/auth';
 
-export type AppSection = 'people' | 'leads' | 'campaigns' | 'profile';
+export type AppSection = 'people' | 'leads' | 'campaigns' | 'profile' | 'settings';
 
 type AppShellProps = {
   section: AppSection;
@@ -133,7 +134,13 @@ export default function AppShell({ section, breadcrumb, children, contentClassNa
         </nav>
 
         <div className="sidebar-bottom">
-          <Link href="#settings" className="app-nav-link" title="Settings" onClick={() => setMobileNavOpen(false)}>
+          <Link
+            href="/settings"
+            className={`app-nav-link ${section === 'settings' ? 'app-nav-active' : ''}`}
+            aria-current={section === 'settings' ? 'page' : undefined}
+            title="Settings"
+            onClick={() => setMobileNavOpen(false)}
+          >
             <Settings2 size={17} strokeWidth={1.8} />
             <span>Settings</span>
           </Link>
@@ -166,6 +173,7 @@ export default function AppShell({ section, breadcrumb, children, contentClassNa
             <strong>{breadcrumb}</strong>
           </div>
           <div className="topbar-actions">
+            <ThemeToggle />
             <button className="icon-button" type="button" aria-label="Notifications">
               <Bell size={17} />
               <span />

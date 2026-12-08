@@ -126,7 +126,7 @@ export default function GeneratedEmailDialog({
                 className="manual-lead-submit"
                 onClick={() => void handleSend()}
                 disabled={busy || !canSend}
-                title={canSend ? 'Send from your connected mailbox' : 'Connect a mailbox in Profile first'}
+                title={canSend ? 'Send from your connected mailbox' : 'Connect a mailbox in Settings first'}
               >
                 <Send size={14} />
                 {sending ? 'Sending…' : 'Send'}

@@ -25,10 +25,10 @@ router = APIRouter(prefix="/email-accounts", tags=["email-accounts"])
 def _web_redirect(*, ok: bool, provider: str, message: str = "") -> RedirectResponse:
     base = settings.web_app_url.rstrip("/")
     if ok:
-        return RedirectResponse(url=f"{base}/profile?email_connected={quote(provider)}", status_code=302)
+        return RedirectResponse(url=f"{base}/settings?email_connected={quote(provider)}", status_code=302)
     reason = quote(message or "Could not connect email account.")
     return RedirectResponse(
-        url=f"{base}/profile?email_connect_error={reason}&provider={quote(provider)}",
+        url=f"{base}/settings?email_connect_error={reason}&provider={quote(provider)}",
         status_code=302,
     )
 

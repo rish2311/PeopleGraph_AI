@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { Plus } from 'lucide-react';
 import AddToCampaignDialog from '@/components/AddToCampaignDialog';
 import AppShell from '@/components/AppShell';
@@ -34,7 +35,19 @@ export default function LeadsPage() {
       <div className="workspace-split workspace-split-single">
         <PeopleDirectoryTable
           title="Leads"
-          emptyMessage="No leads yet. Add people from the People directory or create one manually."
+          emptyTitle="No leads yet"
+          emptyMessage="Add people from the People directory or create one manually."
+          emptyActions={
+            <>
+              <Link href="/workspace" className="people-table-secondary-button">
+                Browse people
+              </Link>
+              <button type="button" className="people-table-primary-button" onClick={openCreate}>
+                <Plus size={14} />
+                Add lead
+              </button>
+            </>
+          }
           loadRows={fetchLeads}
           reloadKey={reloadKey}
           showLeadActions
