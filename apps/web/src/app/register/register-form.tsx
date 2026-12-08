@@ -66,9 +66,9 @@ export default function RegisterForm() {
           <h1>Build a network<br />that <span>moves.</span></h1>
           <p>Bring your team closer to the relationships that make good work happen.</p>
         </div>
-        <div className="signal-card" aria-label="Enrichment activity preview">
-          <div className="signal-top"><span className="signal-icon"><Check size={15} /></span><span>YOUR NEXT CONNECTION</span><span className="signal-status">● READY</span></div>
-          <div className="signal-person"><div className="avatar-stack"><span>JM</span><span>AK</span><span>+</span></div><div><strong>Start with a clearer picture</strong><small>Turn signals into meaningful introductions</small></div><ArrowRight size={16} /></div>
+        <div className="signal-card" aria-label="Product highlight">
+          <div className="signal-top"><span className="signal-icon"><Check size={15} /></span><span>PEOPLEGRAPH</span><span className="signal-status">● READY</span></div>
+          <div className="signal-person"><div><strong>Start with a clearer picture</strong><small>Turn signals into meaningful introductions</small></div><ArrowRight size={16} /></div>
         </div>
         <footer className="story-footer"><span>BETTER SIGNAL. REAL CONNECTION.</span><span>01 — 03</span></footer>
       </section>
@@ -88,7 +88,7 @@ export default function RegisterForm() {
             <div className="input-wrap"><Mail size={17} aria-hidden="true" /><input id="email" name="email" type="email" placeholder="you@company.com" autoComplete="email" required /></div>
 
             <label htmlFor="phone">Phone number</label>
-            <div className="input-wrap"><Phone size={17} aria-hidden="true" /><input id="phone" name="phone" type="tel" placeholder="+1 (415) 555-0138" autoComplete="tel" required /></div>
+            <div className="input-wrap"><Phone size={17} aria-hidden="true" /><input id="phone" name="phone" type="tel" placeholder="Phone number" autoComplete="tel" required /></div>
 
             <label htmlFor="password">Password</label>
             <div className="input-wrap"><LockKeyhole size={17} aria-hidden="true" /><input id="password" name="password" type={showPassword ? 'text' : 'password'} placeholder="At least 8 characters" autoComplete="new-password" required minLength={8} /><button className="visibility-button" type="button" aria-label={showPassword ? 'Hide password' : 'Show password'} onClick={() => setShowPassword(!showPassword)}>{showPassword ? <EyeOff size={17} /> : <Eye size={17} />}</button></div>

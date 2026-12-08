@@ -9,6 +9,7 @@ import {
   Megaphone,
   Pencil,
   Search,
+  Target,
   Trash2,
   UserPlus,
 } from 'lucide-react';
@@ -19,6 +20,8 @@ const PAGE_SIZES = [10, 25, 50, 100] as const;
 type PeopleDirectoryTableProps = {
   title: string;
   emptyMessage: string;
+  emptyTitle?: string;
+  emptyActions?: React.ReactNode;
   loadRows: (params: { q: string; limit: number; offset: number }) => Promise<DirectoryResult>;
   showAddToLeads?: boolean;
   showLeadActions?: boolean;
@@ -35,6 +38,8 @@ type PeopleDirectoryTableProps = {
 export default function PeopleDirectoryTable({
   title,
   emptyMessage,
+  emptyTitle,
+  emptyActions,
   loadRows,
   showAddToLeads = false,
   showLeadActions = false,
@@ -188,7 +193,24 @@ export default function PeopleDirectoryTable({
           <tbody>
             {data.items.length === 0 && !busy ? (
               <tr className="people-table-empty-row">
-                <td colSpan={colSpan}>{error ? 'Unable to load rows.' : emptyMessage}</td>
+                <td colSpan={colSpan}>
+                  {error ? (
+                    'Unable to load rows.'
+                  ) : emptyActions ? (
+                    <div className="people-table-empty-state">
+                      <span className="people-table-empty-icon" aria-hidden="true">
+                        <Target size={20} />
+                      </span>
+                      <div className="people-table-empty-copy">
+                        {emptyTitle ? <strong>{emptyTitle}</strong> : null}
+                        <p>{emptyMessage}</p>
+                      </div>
+                      <div className="people-table-empty-actions">{emptyActions}</div>
+                    </div>
+                  ) : (
+                    emptyMessage
+                  )}
+                </td>
               </tr>
             ) : (
               data.items.map((person) => {

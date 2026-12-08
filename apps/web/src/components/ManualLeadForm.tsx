@@ -118,7 +118,7 @@ export default function ManualLeadForm({ open, onClose, onSaved, initialPerson =
             id="full_name"
             name="full_name"
             type="text"
-            placeholder="Jordan Morgan"
+            placeholder="Full name"
             required
             value={form.full_name}
             onChange={(event) => updateField('full_name', event.target.value)}
@@ -131,7 +131,7 @@ export default function ManualLeadForm({ open, onClose, onSaved, initialPerson =
                 id="headline"
                 name="headline"
                 type="text"
-                placeholder="Growth Lead"
+                placeholder="Job title"
                 value={form.headline}
                 onChange={(event) => updateField('headline', event.target.value)}
               />
@@ -142,7 +142,7 @@ export default function ManualLeadForm({ open, onClose, onSaved, initialPerson =
                 id="company"
                 name="company"
                 type="text"
-                placeholder="Northstar Labs"
+                placeholder="Company"
                 value={form.company}
                 onChange={(event) => updateField('company', event.target.value)}
               />
@@ -153,7 +153,7 @@ export default function ManualLeadForm({ open, onClose, onSaved, initialPerson =
                 id="location"
                 name="location"
                 type="text"
-                placeholder="San Francisco, CA"
+                placeholder="City, Country"
                 value={form.location}
                 onChange={(event) => updateField('location', event.target.value)}
               />
@@ -164,7 +164,7 @@ export default function ManualLeadForm({ open, onClose, onSaved, initialPerson =
                 id="phone"
                 name="phone"
                 type="tel"
-                placeholder="+1 (415) 555-0138"
+                placeholder="Phone number"
                 value={form.phone}
                 onChange={(event) => updateField('phone', event.target.value)}
               />
@@ -176,7 +176,7 @@ export default function ManualLeadForm({ open, onClose, onSaved, initialPerson =
             id="email"
             name="email"
             type="email"
-            placeholder="jordan@company.com"
+            placeholder="name@company.com"
             value={form.email}
             onChange={(event) => updateField('email', event.target.value)}
           />

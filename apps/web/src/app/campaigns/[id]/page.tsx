@@ -335,7 +335,7 @@ export default function CampaignDetailPage() {
   async function handleSendOne(draft: { email_subject: string; email_body: string }) {
     if (!previewEmail) return;
     if (!hasMailbox) {
-      setError('Connect Gmail or Outlook in Profile before sending.');
+      setError('Connect Gmail or Outlook in Settings before sending.');
       return;
     }
     setSendingOne(true);
@@ -391,7 +391,7 @@ export default function CampaignDetailPage() {
   async function handleSendAllDrafts() {
     if (!campaign) return;
     if (!hasMailbox) {
-      setError('Connect Gmail or Outlook in Profile before sending.');
+      setError('Connect Gmail or Outlook in Settings before sending.');
       return;
     }
     if (draftCount === 0) {
@@ -480,7 +480,7 @@ export default function CampaignDetailPage() {
                 title={
                   hasMailbox
                     ? 'Send all drafts from your connected mailbox'
-                    : 'Connect Gmail or Outlook in Profile first'
+                    : 'Connect Gmail or Outlook in Settings first'
                 }
               >
                 <Send size={14} />

@@ -68,9 +68,9 @@ const MAX_HISTORY_TURNS = 6;
 const MAX_MESSAGE_CHARS = 500;
 
 const EXAMPLES = [
-  'Who works at Example Systems?',
-  'Find backend engineers in Bengaluru.',
   'How many people are indexed?',
+  'Find people by company name.',
+  'Who is in my directory?',
 ];
 
 export default function ChatPanel() {

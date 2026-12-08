@@ -355,21 +355,21 @@ export default function CampaignForm({ mode, campaignId }: CampaignFormProps) {
               </div>
             </div>
 
-            <div className="profile-form-footer">
-              <div>
-                {error && <p className="error">{error}</p>}
-              </div>
-              <div className="campaign-editor-actions">
-                <Link href={mode === 'edit' && campaignId ? `/campaigns/${campaignId}` : '/campaigns'} className="ghost-button">
-                  Cancel
-                </Link>
-                <button type="submit" className="primary-button" disabled={busy || loading}>
-                  <Save size={14} />
-                  {busy ? 'Saving…' : submitLabel}
-                </button>
-              </div>
-            </div>
           </section>
+
+          {error && <p className="error">{error}</p>}
+
+          <div className="campaign-editor-sticky-footer">
+            <div className="campaign-editor-actions">
+              <Link href={mode === 'edit' && campaignId ? `/campaigns/${campaignId}` : '/campaigns'} className="ghost-button">
+                Cancel
+              </Link>
+              <button type="submit" className="primary-button" disabled={busy || loading}>
+                <Save size={14} />
+                {busy ? 'Saving…' : submitLabel}
+              </button>
+            </div>
+          </div>
         </form>
       )}
     </div>

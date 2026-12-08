@@ -93,9 +93,28 @@ export default function CampaignsPage() {
                 {items.length === 0 && !busy ? (
                   <tr className="people-table-empty-row">
                     <td colSpan={6}>
-                      {error
-                        ? 'Unable to load campaigns.'
-                        : 'No campaigns yet. Create one, then add people from your leads.'}
+                      {error ? (
+                        'Unable to load campaigns.'
+                      ) : (
+                        <div className="people-table-empty-state">
+                          <span className="people-table-empty-icon" aria-hidden="true">
+                            <Megaphone size={20} />
+                          </span>
+                          <div className="people-table-empty-copy">
+                            <strong>No campaigns yet</strong>
+                            <p>Create one, then add people from your leads.</p>
+                          </div>
+                          <div className="people-table-empty-actions">
+                            <Link href="/leads" className="people-table-secondary-button">
+                              Browse leads
+                            </Link>
+                            <Link href="/campaigns/new" className="people-table-primary-button">
+                              <Plus size={14} />
+                              New campaign
+                            </Link>
+                          </div>
+                        </div>
+                      )}
                     </td>
                   </tr>
                 ) : (

@@ -51,9 +51,9 @@ export default function LoginPage() {
           <h1>Know who<br />to talk to <span>next.</span></h1>
           <p>Turn scattered signals into the relationships that move your business forward.</p>
         </div>
-        <div className="signal-card" aria-label="Enrichment activity preview">
-          <div className="signal-top"><span className="signal-icon"><Sparkles size={15} /></span><span>LIVE ENRICHMENT</span><span className="signal-status">● ACTIVE</span></div>
-          <div className="signal-person"><div className="avatar-stack"><span>JM</span><span>AK</span><span>+</span></div><div><strong>New connections found</strong><small>Across 3 high-intent accounts</small></div><ArrowRight size={16} /></div>
+        <div className="signal-card" aria-label="Product highlight">
+          <div className="signal-top"><span className="signal-icon"><Sparkles size={15} /></span><span>PEOPLEGRAPH</span><span className="signal-status">● READY</span></div>
+          <div className="signal-person"><div><strong>Your directory, clarified</strong><small>Search, enrich, and act on real contacts</small></div><ArrowRight size={16} /></div>
         </div>
         <footer className="story-footer"><span>BETTER SIGNAL. REAL CONNECTION.</span><span>01 — 03</span></footer>
       </section>
