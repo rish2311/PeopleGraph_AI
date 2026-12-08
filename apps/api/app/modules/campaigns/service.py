@@ -1,13 +1,16 @@
+from datetime import datetime, timezone
+
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
-from app.db.models import Campaign, CampaignMember, Employment, Lead, Person, User
+from app.db.models import Campaign, CampaignExecution, CampaignMember, Employment, Lead, Person, User
 from app.modules.campaigns.schemas import (
     CampaignCreateRequest,
     CampaignMemberOut,
     CampaignOut,
     CampaignUpdateRequest,
+    UpdateMemberEmailRequest,
 )
 
 
@@ -61,6 +64,8 @@ def _member_out(member: CampaignMember) -> CampaignMemberOut:
         email_body=member.email_body,
         email_status=member.email_status or "pending",
         email_generated_at=member.email_generated_at,
+        email_sent_at=member.email_sent_at,
+        email_send_error=member.email_send_error,
         latest_execution_id=member.latest_execution_id,
     )
 
@@ -253,3 +258,50 @@ def remove_campaign_member(db: Session, user: User, campaign_id: int, member_id:
         raise CampaignError("Campaign member not found.", status_code=404)
     db.delete(member)
     db.commit()
+
+
+def _get_owned_member(db: Session, user: User, campaign_id: int, member_id: int) -> CampaignMember:
+    campaign = _get_owned_campaign(db, user, campaign_id)
+    member = db.scalar(
+        select(CampaignMember)
+        .where(CampaignMember.id == member_id, CampaignMember.campaign_id == campaign.id)
+        .options(
+            selectinload(CampaignMember.person).selectinload(Person.jobs).selectinload(Employment.company),
+            selectinload(CampaignMember.person).selectinload(Person.sources),
+        )
+    )
+    if member is None:
+        raise CampaignError("Campaign member not found.", status_code=404)
+    return member
+
+
+def update_member_email(
+    db: Session,
+    user: User,
+    campaign_id: int,
+    member_id: int,
+    payload: UpdateMemberEmailRequest,
+) -> CampaignMemberOut:
+    member = _get_owned_member(db, user, campaign_id, member_id)
+    member.email_subject = payload.email_subject
+    member.email_body = payload.email_body
+    if member.email_status in {None, "pending", "failed", "send_failed"}:
+        member.email_status = "draft"
+    if member.email_generated_at is None:
+        member.email_generated_at = datetime.now(timezone.utc)
+    member.email_send_error = None
+
+    if member.latest_execution_id:
+        execution = db.scalar(
+            select(CampaignExecution).where(
+                CampaignExecution.id == member.latest_execution_id,
+                CampaignExecution.campaign_id == campaign_id,
+            )
+        )
+        if execution is not None and execution.status == "draft_generated":
+            execution.email_subject = payload.email_subject
+            execution.email_body = payload.email_body
+
+    db.commit()
+    db.refresh(member)
+    return _member_out(member)

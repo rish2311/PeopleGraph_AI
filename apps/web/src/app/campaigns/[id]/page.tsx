@@ -3,16 +3,20 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
-import { ArrowLeft, Eye, Mail, Pencil, Play, Plus, Search, Trash2 } from 'lucide-react';
+import { ArrowLeft, Eye, Mail, Pencil, Play, Plus, Search, Send, Trash2 } from 'lucide-react';
 import AppShell from '@/components/AppShell';
 import AddLeadsToCampaignDialog from '@/components/AddLeadsToCampaignDialog';
 import GeneratedEmailDialog from '@/components/GeneratedEmailDialog';
 import {
   fetchCampaignDetail,
   fetchCampaignExecution,
+  fetchEmailAccounts,
   generateCampaignMemberEmail,
   removeCampaignMember,
   runCampaign,
+  sendCampaignEmails,
+  sendCampaignMemberEmail,
+  updateCampaignMemberEmail,
   type Campaign,
   type CampaignExecution,
   type CampaignMember,
@@ -38,6 +42,10 @@ export default function CampaignDetailPage() {
   const [removingId, setRemovingId] = useState<number | null>(null);
   const [generatingId, setGeneratingId] = useState<number | null>(null);
   const [running, setRunning] = useState(false);
+  const [sendingAll, setSendingAll] = useState(false);
+  const [savingDraft, setSavingDraft] = useState(false);
+  const [sendingOne, setSendingOne] = useState(false);
+  const [hasMailbox, setHasMailbox] = useState(false);
   const [previewEmail, setPreviewEmail] = useState<GeneratedCampaignEmail | null>(null);
   const [watchingExecutionId, setWatchingExecutionId] = useState<string | null>(null);
   const pollStopRef = useRef(false);
@@ -69,7 +77,17 @@ export default function CampaignDetailPage() {
     };
   }, []);
 
+  useEffect(() => {
+    void fetchEmailAccounts()
+      .then((payload) => setHasMailbox(payload.total > 0))
+      .catch(() => setHasMailbox(false));
+  }, [reloadKey]);
+
   const existingPersonIds = useMemo(() => new Set(members.map((m) => m.id)), [members]);
+  const draftCount = useMemo(
+    () => members.filter((m) => Boolean(m.email_subject && m.email_body)).length,
+    [members],
+  );
 
   function previewFromMember(member: CampaignMember): GeneratedCampaignEmail | null {
     if (!member.email_subject || !member.email_body) return null;
@@ -81,6 +99,7 @@ export default function CampaignDetailPage() {
       email_body: member.email_body,
       email_status: member.email_status ?? 'draft',
       email_generated_at: member.email_generated_at ?? null,
+      email_send_error: member.email_send_error ?? null,
       execution_id: member.latest_execution_id ?? null,
     };
   }
@@ -98,8 +117,15 @@ export default function CampaignDetailPage() {
       email_body: execution.email_body,
       email_status: execution.status,
       email_generated_at: execution.completed_at,
+      email_send_error: member.email_send_error ?? null,
       execution_id: execution.id,
     };
+  }
+
+  function shortenSendError(message: string | null | undefined): string {
+    if (!message) return '';
+    const compact = message.replace(/\s+/g, ' ').trim();
+    return compact.length > 120 ? `${compact.slice(0, 117)}…` : compact;
   }
 
   async function waitForDraft(
@@ -272,6 +298,131 @@ export default function CampaignDetailPage() {
     setPreviewEmail(preview);
   }
 
+  async function handleSaveDraft(draft: { email_subject: string; email_body: string }) {
+    if (!previewEmail) return;
+    setSavingDraft(true);
+    setError('');
+    try {
+      const updated = await updateCampaignMemberEmail(campaignId, previewEmail.member_id, draft);
+      setMembers((current) =>
+        current.map((item) =>
+          item.member_id === updated.member_id
+            ? {
+                ...item,
+                email_subject: updated.email_subject,
+                email_body: updated.email_body,
+                email_status: updated.email_status,
+                email_generated_at: updated.email_generated_at,
+                email_send_error: updated.email_send_error,
+              }
+            : item,
+        ),
+      );
+      setPreviewEmail({
+        ...previewEmail,
+        email_subject: draft.email_subject,
+        email_body: draft.email_body,
+        email_status: updated.email_status || previewEmail.email_status,
+      });
+      setActionMessage(`Draft saved for ${previewEmail.full_name}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save draft.');
+    } finally {
+      setSavingDraft(false);
+    }
+  }
+
+  async function handleSendOne(draft: { email_subject: string; email_body: string }) {
+    if (!previewEmail) return;
+    if (!hasMailbox) {
+      setError('Connect Gmail or Outlook in Profile before sending.');
+      return;
+    }
+    setSendingOne(true);
+    setError('');
+    try {
+      const dirty =
+        draft.email_subject !== previewEmail.email_subject ||
+        draft.email_body !== previewEmail.email_body;
+      if (dirty) {
+        await updateCampaignMemberEmail(campaignId, previewEmail.member_id, draft);
+      }
+      const result = await sendCampaignMemberEmail(campaignId, previewEmail.member_id, {
+        force: previewEmail.email_status === 'sent',
+      });
+      if (result.status === 'sent') {
+        setActionMessage(`Sent email to ${result.full_name}.`);
+        setPreviewEmail(null);
+      } else if (result.status === 'skipped') {
+        const message = result.error || `Skipped ${result.full_name}.`;
+        setError(message);
+        setPreviewEmail({
+          ...previewEmail,
+          email_subject: draft.email_subject,
+          email_body: draft.email_body,
+          email_send_error: message,
+        });
+      } else {
+        const message = result.error || `Failed to send to ${result.full_name}.`;
+        setError(message);
+        setPreviewEmail({
+          ...previewEmail,
+          email_subject: draft.email_subject,
+          email_body: draft.email_body,
+          email_status: result.email_status || 'send_failed',
+          email_send_error: message,
+        });
+      }
+      setReloadKey((value) => value + 1);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Could not send email.';
+      setError(message);
+      setPreviewEmail({
+        ...previewEmail,
+        email_subject: draft.email_subject,
+        email_body: draft.email_body,
+        email_send_error: message,
+      });
+    } finally {
+      setSendingOne(false);
+    }
+  }
+
+  async function handleSendAllDrafts() {
+    if (!campaign) return;
+    if (!hasMailbox) {
+      setError('Connect Gmail or Outlook in Profile before sending.');
+      return;
+    }
+    if (draftCount === 0) {
+      setError('No drafts to send. Generate emails first.');
+      return;
+    }
+    if (
+      !window.confirm(
+        `Send ${draftCount} draft${draftCount === 1 ? '' : 's'} from your connected mailbox? Already-sent leads will be skipped.`,
+      )
+    ) {
+      return;
+    }
+    setSendingAll(true);
+    setError('');
+    setActionMessage('');
+    try {
+      const result = await sendCampaignEmails(campaignId);
+      setActionMessage(result.message);
+      if (result.failed_count > 0) {
+        const firstFailure = result.results.find((item) => item.status === 'failed');
+        if (firstFailure?.error) setError(firstFailure.error);
+      }
+      setReloadKey((value) => value + 1);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not send campaign emails.');
+    } finally {
+      setSendingAll(false);
+    }
+  }
+
   return (
     <AppShell
       section="campaigns"
@@ -323,6 +474,20 @@ export default function CampaignDetailPage() {
               </button>
               <button
                 type="button"
+                className="people-table-secondary-button"
+                onClick={() => void handleSendAllDrafts()}
+                disabled={!campaign || sendingAll || draftCount === 0 || !hasMailbox}
+                title={
+                  hasMailbox
+                    ? 'Send all drafts from your connected mailbox'
+                    : 'Connect Gmail or Outlook in Profile first'
+                }
+              >
+                <Send size={14} />
+                {sendingAll ? 'Sending…' : 'Send all drafts'}
+              </button>
+              <button
+                type="button"
                 className="people-table-primary-button"
                 onClick={() => setPickerOpen(true)}
                 disabled={!campaign}
@@ -368,13 +533,14 @@ export default function CampaignDetailPage() {
                   <th scope="col">Company</th>
                   <th scope="col">Email</th>
                   <th scope="col">Draft</th>
+                  <th scope="col">Status</th>
                   <th scope="col">Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {members.length === 0 && !busy ? (
                   <tr className="people-table-empty-row">
-                    <td colSpan={6}>
+                    <td colSpan={7}>
                       {error
                         ? 'Unable to load members.'
                         : 'No members yet. Add people from your leads.'}
@@ -413,6 +579,23 @@ export default function CampaignDetailPage() {
                             {member.email_status || 'pending'}
                           </span>
                         )}
+                      </td>
+                      <td>
+                        <div className="campaign-member-status">
+                          <span
+                            className={`campaign-email-status campaign-email-status-${(member.email_status || 'pending').replace(/_/g, '-')}`}
+                          >
+                            {(member.email_status || 'pending').replace(/_/g, ' ')}
+                          </span>
+                          {member.email_send_error && (
+                            <span
+                              className="campaign-send-error"
+                              title={member.email_send_error}
+                            >
+                              {shortenSendError(member.email_send_error)}
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td>
                         <div className="people-table-row-actions">
@@ -495,7 +678,12 @@ export default function CampaignDetailPage() {
       <GeneratedEmailDialog
         open={Boolean(previewEmail)}
         email={previewEmail}
+        saving={savingDraft}
+        sending={sendingOne}
+        canSend={hasMailbox}
         onClose={() => setPreviewEmail(null)}
+        onSave={handleSaveDraft}
+        onSend={handleSendOne}
       />
     </AppShell>
   );

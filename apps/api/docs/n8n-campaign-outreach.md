@@ -202,5 +202,5 @@ Dispatch acceptance is **not** treated as generation success. Draft content is o
 3. **Lead identity:** Campaign members point at `people` via `campaign_members`; payload `lead_id` uses `person_id` (CRM “lead” association is user-scoped).
 4. **Background jobs:** No Celery/Redis yet. Bulk dispatch uses FastAPI `BackgroundTasks` + a bounded thread pool.
 5. **Existing generate/run routes** were reused so the current CRM UI keeps working; behavior now queues n8n jobs instead of calling the local LLM inline.
-6. **Sending:** Draft-only for now (`generate_draft_only: true`). Automatic sending is intentionally not implemented.
+6. **Sending:** n8n generation remains draft-only (`generate_draft_only: true`, `auto_send: false`). Users edit drafts in the CRM and send from a connected Gmail/Outlook mailbox via OAuth (`PATCH .../members/{id}/email`, `POST .../members/{id}/send`, `POST .../send`).
 7. **Auth for n8n:** Shared secrets via env. CRM user auth remains `X-User-Id` for triggers (existing convention).

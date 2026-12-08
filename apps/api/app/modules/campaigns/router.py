@@ -19,13 +19,20 @@ from app.modules.campaigns.schemas import (
     CampaignDetailOut,
     CampaignExecutionOut,
     CampaignListOut,
+    CampaignMemberOut,
     CampaignMemberResponse,
     CampaignOut,
     CampaignUpdateRequest,
     ExecutionListOut,
     RunCampaignOut,
+    SendCampaignEmailsRequest,
+    SendCampaignOut,
+    SendMemberEmailRequest,
+    SendMemberResultOut,
     TriggerExecutionsRequest,
+    UpdateMemberEmailRequest,
 )
+from app.modules.campaigns.send import send_campaign_emails, send_member_email
 from app.modules.campaigns.service import (
     CampaignError,
     add_lead_to_campaign,
@@ -35,6 +42,7 @@ from app.modules.campaigns.service import (
     list_campaigns_for_user,
     remove_campaign_member,
     update_campaign,
+    update_member_email,
 )
 
 router = APIRouter(prefix="/campaigns", tags=["campaigns"])
@@ -176,6 +184,63 @@ def generate_email_endpoint(
     try:
         return queue_member_execution(db, user, campaign_id, member_id, force=force, cfg=settings)
     except ExecutionError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+
+@router.patch(
+    "/{campaign_id}/members/{member_id}/email",
+    response_model=CampaignMemberOut,
+)
+def patch_member_email(
+    campaign_id: int,
+    member_id: int,
+    payload: UpdateMemberEmailRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> CampaignMemberOut:
+    try:
+        return update_member_email(db, user, campaign_id, member_id, payload)
+    except CampaignError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+
+@router.post(
+    "/{campaign_id}/members/{member_id}/send",
+    response_model=SendMemberResultOut,
+)
+def send_member_email_endpoint(
+    campaign_id: int,
+    member_id: int,
+    payload: SendMemberEmailRequest | None = None,
+    force: bool = Query(False),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> SendMemberResultOut:
+    body = payload or SendMemberEmailRequest()
+    try:
+        return send_member_email(
+            db,
+            user,
+            campaign_id,
+            member_id,
+            account_id=body.account_id,
+            force=force,
+            cfg=settings,
+        )
+    except CampaignError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+
+@router.post("/{campaign_id}/send", response_model=SendCampaignOut)
+def send_campaign_endpoint(
+    campaign_id: int,
+    payload: SendCampaignEmailsRequest | None = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> SendCampaignOut:
+    try:
+        return send_campaign_emails(db, user, campaign_id, payload, cfg=settings)
+    except CampaignError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
 
 

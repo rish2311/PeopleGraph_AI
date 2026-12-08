@@ -63,6 +63,16 @@ class Settings(BaseSettings):
         "Return a ready-to-send email with a clear subject and body."
     )
 
+    # OAuth mailbox connect + encrypted token storage
+    token_encryption_key: str = ""
+    web_app_url: str = "http://localhost:3000"
+    oauth_redirect_base_url: str = "http://localhost:8000"
+    google_oauth_client_id: str = ""
+    google_oauth_client_secret: str = ""
+    microsoft_oauth_client_id: str = ""
+    microsoft_oauth_client_secret: str = ""
+    microsoft_oauth_tenant: str = "common"
+
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", populate_by_name=True)
 
 

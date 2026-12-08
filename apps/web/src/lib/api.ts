@@ -241,7 +241,37 @@ export type CampaignMember = DirectoryPerson & {
   email_body?: string | null;
   email_status?: string;
   email_generated_at?: string | null;
+  email_sent_at?: string | null;
+  email_send_error?: string | null;
   latest_execution_id?: string | null;
+};
+
+export type EmailAccount = {
+  id: number;
+  provider: string;
+  email_address: string;
+  display_name?: string | null;
+  is_default: boolean;
+  created_at: string;
+  updated_at?: string | null;
+};
+
+export type SendMemberResult = {
+  member_id: number;
+  person_id: number;
+  full_name: string;
+  status: string;
+  error?: string | null;
+  email_status?: string | null;
+};
+
+export type SendCampaignResult = {
+  campaign_id: number;
+  sent_count: number;
+  failed_count: number;
+  skipped_count: number;
+  results: SendMemberResult[];
+  message: string;
 };
 
 export type GeneratedCampaignEmail = {
@@ -252,6 +282,7 @@ export type GeneratedCampaignEmail = {
   email_body: string;
   email_status: string;
   email_generated_at: string | null;
+  email_send_error?: string | null;
   execution_id?: string | null;
 };
 
@@ -429,4 +460,105 @@ export async function generateCampaignMemberEmail(
     throw new Error(detailMessage(payload, `Failed to generate email (${res.status})`));
   }
   return payload as CampaignExecution;
+}
+
+export async function updateCampaignMemberEmail(
+  campaignId: number,
+  memberId: number,
+  input: { email_subject: string; email_body: string },
+): Promise<CampaignMember> {
+  const res = await fetch(`${API}/api/v1/campaigns/${campaignId}/members/${memberId}/email`, {
+    method: 'PATCH',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(input),
+  });
+  const payload = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(detailMessage(payload, `Failed to save draft (${res.status})`));
+  }
+  return payload as CampaignMember;
+}
+
+export async function sendCampaignMemberEmail(
+  campaignId: number,
+  memberId: number,
+  options?: { account_id?: number; force?: boolean },
+): Promise<SendMemberResult> {
+  const search = new URLSearchParams({ force: String(options?.force ?? false) });
+  const res = await fetch(
+    `${API}/api/v1/campaigns/${campaignId}/members/${memberId}/send?${search.toString()}`,
+    {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ account_id: options?.account_id ?? null }),
+    },
+  );
+  const payload = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(detailMessage(payload, `Failed to send email (${res.status})`));
+  }
+  return payload as SendMemberResult;
+}
+
+export async function sendCampaignEmails(
+  campaignId: number,
+  options?: { member_ids?: number[]; account_id?: number; force?: boolean },
+): Promise<SendCampaignResult> {
+  const res = await fetch(`${API}/api/v1/campaigns/${campaignId}/send`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({
+      member_ids: options?.member_ids ?? null,
+      account_id: options?.account_id ?? null,
+      force: options?.force ?? false,
+    }),
+  });
+  const payload = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(detailMessage(payload, `Failed to send campaign emails (${res.status})`));
+  }
+  return payload as SendCampaignResult;
+}
+
+export async function fetchEmailAccounts(): Promise<{ total: number; items: EmailAccount[] }> {
+  const res = await fetch(`${API}/api/v1/email-accounts`, { headers: authHeaders() });
+  const payload = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(detailMessage(payload, `Failed to load email accounts (${res.status})`));
+  }
+  return payload as { total: number; items: EmailAccount[] };
+}
+
+export async function startEmailAccountOAuth(provider: 'google' | 'microsoft'): Promise<string> {
+  const res = await fetch(`${API}/api/v1/email-accounts/oauth/${provider}/start`, {
+    headers: authHeaders(),
+  });
+  const payload = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(detailMessage(payload, `Failed to start ${provider} connect (${res.status})`));
+  }
+  return (payload as { authorize_url: string }).authorize_url;
+}
+
+export async function setDefaultEmailAccount(accountId: number): Promise<EmailAccount> {
+  const res = await fetch(`${API}/api/v1/email-accounts/${accountId}/default`, {
+    method: 'POST',
+    headers: authHeaders(),
+  });
+  const payload = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(detailMessage(payload, `Failed to set default account (${res.status})`));
+  }
+  return payload as EmailAccount;
+}
+
+export async function disconnectEmailAccount(accountId: number): Promise<void> {
+  const res = await fetch(`${API}/api/v1/email-accounts/${accountId}`, {
+    method: 'DELETE',
+    headers: authHeaders(),
+  });
+  if (!res.ok) {
+    const payload = await res.json().catch(() => null);
+    throw new Error(detailMessage(payload, `Failed to disconnect account (${res.status})`));
+  }
 }

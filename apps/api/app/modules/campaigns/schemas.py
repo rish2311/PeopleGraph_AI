@@ -183,10 +183,47 @@ class AddCampaignMemberRequest(BaseModel):
     person_id: int = Field(..., ge=1)
 
 
+class UpdateMemberEmailRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email_subject: str = Field(..., min_length=1, max_length=500)
+    email_body: str = Field(..., min_length=1, max_length=50000)
+
+    @field_validator("email_subject")
+    @classmethod
+    def strip_subject(cls, value: str) -> str:
+        cleaned = _strip_single_line(value)
+        if not cleaned:
+            raise ValueError("Email subject is required.")
+        return cleaned
+
+    @field_validator("email_body")
+    @classmethod
+    def strip_body(cls, value: str) -> str:
+        cleaned = _strip_multiline(value)
+        if not cleaned:
+            raise ValueError("Email body is required.")
+        return cleaned
+
+
 class TriggerExecutionsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     member_ids: list[int] | None = None
+    force: bool = False
+
+
+class SendMemberEmailRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    account_id: int | None = Field(None, ge=1)
+
+
+class SendCampaignEmailsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    member_ids: list[int] | None = None
+    account_id: int | None = Field(None, ge=1)
     force: bool = False
 
 
@@ -232,12 +269,32 @@ class CampaignMemberOut(BaseModel):
     email_body: str | None = None
     email_status: str = "pending"
     email_generated_at: datetime | None = None
+    email_sent_at: datetime | None = None
+    email_send_error: str | None = None
     latest_execution_id: str | None = None
 
 
 class CampaignDetailOut(BaseModel):
     campaign: CampaignOut
     members: list[CampaignMemberOut]
+
+
+class SendMemberResultOut(BaseModel):
+    member_id: int
+    person_id: int
+    full_name: str
+    status: str
+    error: str | None = None
+    email_status: str | None = None
+
+
+class SendCampaignOut(BaseModel):
+    campaign_id: int
+    sent_count: int = 0
+    failed_count: int = 0
+    skipped_count: int = 0
+    results: list[SendMemberResultOut] = Field(default_factory=list)
+    message: str
 
 
 class CampaignMemberResponse(BaseModel):
