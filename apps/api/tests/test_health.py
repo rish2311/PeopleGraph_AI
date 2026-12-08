@@ -5,4 +5,7 @@ from app.main import app
 def test_openapi_available():
     response = TestClient(app).get('/openapi.json')
     assert response.status_code == 200
-    assert '/api/v1/people' in response.json()['paths']
+    paths = response.json()['paths']
+    assert '/api/v1/people' in paths
+    assert '/api/v1/auth/register' in paths
+    assert '/api/v1/auth/login' in paths

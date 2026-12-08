@@ -9,6 +9,7 @@ from app.core.config import Settings, settings as default_settings
 from app.modules.chat.providers import (
     ChatProvider,
     GeminiProvider,
+    ProviderConfigError,
     ProviderUnavailableError,
     get_provider,
 )
@@ -18,6 +19,7 @@ from app.modules.chat.schemas import (
     ChatSourceOut,
     ChatToolOut,
     ChatTurn,
+    EnrichContactOut,
     ExternalPersonOut,
     WebSourceOut,
     GetPersonArgs,
@@ -478,6 +480,7 @@ def _web_search_response(
         web_sources=[WebSourceOut(**page) for page in web_pages],
         tool=ChatToolOut(name=tool_name, arguments=tool_args),
         provider=provider.name,
+        data_origin="gemini",
         has_fictional_data=False,
     )
 
@@ -527,6 +530,37 @@ def _enrich_one_person(
     if contact.get("crustdata_person_id") and not enriched.get("crustdata_person_id"):
         enriched["crustdata_person_id"] = contact["crustdata_person_id"]
     return enriched
+
+
+def enrich_external_contact(
+    *,
+    crustdata_person_id: int | None = None,
+    profile_url: str | None = None,
+    cfg: Settings = default_settings,
+) -> EnrichContactOut:
+    """Call Crustdata contact enrich for one person. Email only — costs credits."""
+    if not cfg.crustdata_api_key.strip():
+        raise ProviderConfigError("Crustdata is not configured.")
+    if crustdata_person_id is None and not (profile_url or "").strip():
+        raise InvalidToolCallError("Provide crustdata_person_id or profile_url.")
+
+    client = CrustdataClient(
+        api_key=cfg.crustdata_api_key.strip(),
+        base_url=cfg.crustdata_base_url,
+        api_version=cfg.crustdata_api_version,
+        timeout=cfg.chat_timeout_seconds,
+    )
+    person: dict[str, Any] = {
+        "crustdata_person_id": crustdata_person_id,
+        "profile_url": (profile_url or "").strip() or None,
+    }
+    enriched = _enrich_one_person(client, person, ["contact.business_emails"])
+    return EnrichContactOut(
+        crustdata_person_id=enriched.get("crustdata_person_id") or crustdata_person_id,
+        email=enriched.get("email"),
+        email_status=enriched.get("email_status"),
+        phone=enriched.get("phone"),
+    )
 
 
 def _pick_person_for_contact(rows: list[dict[str, Any]], message: str, lookup_name: str) -> dict[str, Any] | None:
@@ -586,6 +620,7 @@ def _crustdata_miss_response(
             sources=[],
             tool=ChatToolOut(name=tool_name, arguments=tool_args),
             provider=provider.name,
+            data_origin="crustdata",
             has_fictional_data=False,
         )
     except CrustdataRequestError:
@@ -615,6 +650,7 @@ def _crustdata_miss_response(
         ],
         tool=ChatToolOut(name=tool_name, arguments=tool_args),
         provider=provider.name,
+        data_origin="crustdata",
         has_fictional_data=False,
     )
 
@@ -637,6 +673,7 @@ def run_chat(
             sources=[],
             tool=ChatToolOut(name="respond", arguments={}),
             provider=active_provider.name,
+            data_origin=active_provider.name,
             has_fictional_data=False,
         )
 
@@ -692,6 +729,7 @@ def run_chat(
             sources=[],
             tool=ChatToolOut(name="respond", arguments={}),
             provider=active_provider.name,
+            data_origin=active_provider.name,
             has_fictional_data=False,
         )
 
@@ -742,5 +780,6 @@ def run_chat(
         sources=sources_out,
         tool=ChatToolOut(name=tool_name, arguments=tool_args),
         provider=active_provider.name,
+        data_origin="directory",
         has_fictional_data=has_fictional,
     )

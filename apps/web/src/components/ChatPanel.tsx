@@ -1,5 +1,6 @@
 'use client';
 import { KeyboardEvent, useEffect, useRef, useState } from 'react';
+import { createManualLead } from '@/lib/api';
 
 type ChatPerson = {
   id: number;
@@ -28,13 +29,30 @@ type ExternalPerson = {
   source: 'crustdata';
 };
 
+type DataOrigin = 'directory' | 'crustdata' | 'gemini' | 'ollama';
+
 type ChatResponse = {
   reply: string;
   people: ChatPerson[];
   web_sources?: WebSource[];
   external_people?: ExternalPerson[];
   provider: 'ollama' | 'gemini';
+  data_origin?: DataOrigin;
   has_fictional_data: boolean;
+};
+
+type EnrichContactOut = {
+  crustdata_person_id: number | null;
+  email: string | null;
+  email_status: string | null;
+  phone: string | null;
+};
+
+const ORIGIN_LABEL: Record<DataOrigin, string> = {
+  directory: 'Directory',
+  crustdata: 'Crustdata',
+  gemini: 'Gemini',
+  ollama: 'Ollama',
 };
 
 type Message = {
@@ -50,9 +68,9 @@ const MAX_HISTORY_TURNS = 6;
 const MAX_MESSAGE_CHARS = 500;
 
 const EXAMPLES = [
-  'Who works at Example Systems?',
-  'Find backend engineers in Bengaluru.',
   'How many people are indexed?',
+  'Find people by company name.',
+  'Who is in my directory?',
 ];
 
 export default function ChatPanel() {
@@ -105,6 +123,18 @@ export default function ChatPanel() {
     }
   }
 
+  function patchExternalPerson(messageId: number, personIndex: number, patch: Partial<ExternalPerson>) {
+    setMessages((prev) =>
+      prev.map((m) => {
+        if (m.id !== messageId || !m.data?.external_people) return m;
+        const external_people = m.data.external_people.map((person, index) =>
+          index === personIndex ? { ...person, ...patch } : person,
+        );
+        return { ...m, data: { ...m.data, external_people } };
+      }),
+    );
+  }
+
   function onComposerKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
@@ -113,9 +143,14 @@ export default function ChatPanel() {
   }
 
   return (
-    <section className="panel pane chat-shell" aria-label="AI Chat">
+    <section className="panel pane chat-shell profile-card" aria-label="AI Chat">
       <div className="pane-head">
-        <h2 className="pane-title">AI Chat</h2>
+        <div className="card-heading">
+          <div>
+            <h2 className="pane-title">AI chat</h2>
+            <p>Ask about people and companies in your directory.</p>
+          </div>
+        </div>
         <button type="button" className="link-btn" onClick={() => setMessages([])} disabled={busy || messages.length === 0}>
           New chat
         </button>
@@ -140,7 +175,7 @@ export default function ChatPanel() {
               {m.content}
             </div>
           ) : (
-            <AssistantMessage key={m.id} msg={m} />
+            <AssistantMessage key={m.id} msg={m} onEnrichPerson={patchExternalPerson} />
           ),
         )}
 
@@ -172,50 +207,42 @@ export default function ChatPanel() {
   );
 }
 
-function AssistantMessage({ msg }: { msg: Message }) {
+function originFromResponse(d: ChatResponse): DataOrigin {
+  if (d.data_origin) return d.data_origin;
+  if ((d.external_people?.length ?? 0) > 0) return 'crustdata';
+  if ((d.web_sources?.length ?? 0) > 0) return 'gemini';
+  if (d.people.length > 0) return 'directory';
+  return d.provider;
+}
+
+function AssistantMessage({
+  msg,
+  onEnrichPerson,
+}: {
+  msg: Message;
+  onEnrichPerson: (messageId: number, personIndex: number, patch: Partial<ExternalPerson>) => void;
+}) {
   if (msg.error || !msg.data) {
     return <div className="msg msg-assistant msg-error">{msg.content}</div>;
   }
   const d = msg.data;
+  const origin = originFromResponse(d);
   return (
     <div className="msg msg-assistant">
+      <div className="reply-meta">
+        <span className={`origin-capsule origin-${origin}`}>{ORIGIN_LABEL[origin]}</span>
+      </div>
       <p className="reply-text">{d.reply}</p>
 
       {(d.external_people?.length ?? 0) > 0 && (
         <div className="results">
-          <span className="badge-muted">From Crustdata, not in this database</span>
-          {d.external_people!.map((p, index) => {
-            const subtitle = [p.current_title || p.headline].filter(Boolean).join('');
-            return (
-              <article className="person" key={p.crustdata_person_id ?? `${p.full_name}-${index}`}>
-                <div className="avatar">
-                  {p.full_name
-                    .split(' ')
-                    .map((w) => w[0])
-                    .slice(0, 2)
-                    .join('')}
-                </div>
-                <div>
-                  <h3>{p.full_name}</h3>
-                  {subtitle && <p>{subtitle}</p>}
-                  {p.location && <small>{p.location}</small>}
-                  {(p.email || p.phone) && (
-                    <small className="contact">
-                      {[p.email, p.phone].filter(Boolean).join(' · ')}
-                      {p.email_status ? ` (${p.email_status})` : ''}
-                    </small>
-                  )}
-                  {p.profile_url && (
-                    <small className="contact">
-                      <a href={p.profile_url} target="_blank" rel="noreferrer">
-                        Profile
-                      </a>
-                    </small>
-                  )}
-                </div>
-              </article>
-            );
-          })}
+          {d.external_people!.map((p, index) => (
+            <ExternalPersonCard
+              key={p.crustdata_person_id ?? `${p.full_name}-${index}`}
+              person={p}
+              onEnriched={(patch) => onEnrichPerson(msg.id, index, patch)}
+            />
+          ))}
         </div>
       )}
 
@@ -258,5 +285,128 @@ function AssistantMessage({ msg }: { msg: Message }) {
         </div>
       )}
     </div>
+  );
+}
+
+function ExternalPersonCard({
+  person,
+  onEnriched,
+}: {
+  person: ExternalPerson;
+  onEnriched: (patch: Partial<ExternalPerson>) => void;
+}) {
+  const [loading, setLoading] = useState(false);
+  const [addingLead, setAddingLead] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
+  const [checked, setChecked] = useState(false);
+  const [addedToLeads, setAddedToLeads] = useState(false);
+  const canEnrich = !person.email && Boolean(person.crustdata_person_id || person.profile_url);
+  const subtitle = [person.current_title || person.headline].filter(Boolean).join('');
+
+  async function getEmail() {
+    if (loading || !canEnrich) return;
+    setLoading(true);
+    setError(null);
+    setStatus(null);
+    try {
+      const res = await fetch(`${API}/api/v1/chat/enrich-contact`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          crustdata_person_id: person.crustdata_person_id,
+          profile_url: person.profile_url,
+        }),
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) {
+        const detail = body && typeof body.detail === 'string' ? body.detail : `API returned ${res.status}`;
+        throw new Error(detail);
+      }
+      const data = body as EnrichContactOut;
+      setChecked(true);
+      onEnriched({
+        email: data.email,
+        email_status: data.email_status,
+        phone: data.phone ?? person.phone,
+        crustdata_person_id: data.crustdata_person_id ?? person.crustdata_person_id,
+      });
+      if (!data.email) {
+        setError('No email found');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not fetch email');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function addToLeads() {
+    if (addingLead || addedToLeads) return;
+    setAddingLead(true);
+    setError(null);
+    setStatus(null);
+    try {
+      await createManualLead({
+        full_name: person.full_name,
+        headline: person.current_title || person.headline || undefined,
+        location: person.location || undefined,
+        email: person.email || undefined,
+        phone: person.phone || undefined,
+      });
+      setAddedToLeads(true);
+      setStatus('Added to leads');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not add to leads');
+    } finally {
+      setAddingLead(false);
+    }
+  }
+
+  return (
+    <article className="person">
+      <div className="avatar">
+        {person.full_name
+          .split(' ')
+          .map((w) => w[0])
+          .slice(0, 2)
+          .join('')}
+      </div>
+      <div>
+        <h3>{person.full_name}</h3>
+        {subtitle && <p>{subtitle}</p>}
+        {person.location && <small>{person.location}</small>}
+        {(person.email || person.phone) && (
+          <small className="contact">
+            {[person.email, person.phone].filter(Boolean).join(' · ')}
+            {person.email_status ? ` (${person.email_status})` : ''}
+          </small>
+        )}
+        {person.profile_url && (
+          <small className="contact">
+            <a href={person.profile_url} target="_blank" rel="noreferrer">
+              Profile
+            </a>
+          </small>
+        )}
+        <div className="person-actions">
+          {canEnrich && !checked && (
+            <button type="button" className="enrich-btn" onClick={getEmail} disabled={loading || addingLead}>
+              {loading ? 'Getting email…' : 'Get email'}
+            </button>
+          )}
+          <button
+            type="button"
+            className="enrich-btn"
+            onClick={addToLeads}
+            disabled={addingLead || addedToLeads || loading}
+          >
+            {addingLead ? 'Adding…' : addedToLeads ? 'Added to leads' : 'Add to leads'}
+          </button>
+        </div>
+        {status && <small className="enrich-status">{status}</small>}
+        {error && <small className="enrich-error">{error}</small>}
+      </div>
+    </article>
   );
 }
