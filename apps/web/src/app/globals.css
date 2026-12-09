@@ -1192,6 +1192,19 @@ a { color: inherit; }
 .campaign-email-dialog {
   width: min(640px, calc(100vw - 32px));
 }
+.campaign-email-subject {
+  width: 100%;
+  min-height: 72px;
+  resize: vertical;
+  padding: 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--input);
+  color: var(--text-strong);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.45;
+}
 .campaign-email-body {
   width: 100%;
   min-height: 220px;

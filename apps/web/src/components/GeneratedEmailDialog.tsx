@@ -86,9 +86,11 @@ export default function GeneratedEmailDialog({
         <div className="manual-lead-form">
           <label>
             Subject
-            <input
+            <textarea
+              className="campaign-email-subject"
               value={subject}
               onChange={(event) => setSubject(event.target.value)}
+              rows={3}
               disabled={busy}
             />
           </label>

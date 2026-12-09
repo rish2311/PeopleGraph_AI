@@ -87,7 +87,7 @@ const MAX_HISTORY_TURNS = 6;
 const MAX_MESSAGE_CHARS = 500;
 
 const EXAMPLES = [
-  'Who is the CEO of Synapse?',
+  'Who is the CEO of Creware Technologies?',
   'Find founders in Bengaluru.',
   'Find people at Creware.',
 ];
