@@ -14,9 +14,7 @@ from app.modules.chat.providers import (
     get_provider,
 )
 from app.modules.chat.schemas import (
-    ChatPersonOut,
     ChatResponse,
-    ChatSourceOut,
     ChatToolOut,
     ChatTurn,
     EnrichContactOut,
@@ -28,6 +26,7 @@ from app.modules.chat.schemas import (
     ToolCallIntent,
 )
 from app.modules.crustdata.client import (
+    DETAIL_SEARCH_FIELDS,
     CrustdataClient,
     CrustdataCreditsError,
     CrustdataPermissionError,
@@ -39,20 +38,18 @@ from app.modules.crustdata.client import (
 from app.modules.crustdata.filters import PersonLookup, filters_for_miss
 from app.modules.chat.tools import (
     InvalidToolCallError,
-    get_person,
     list_companies,
-    search_people,
 )
 
-TOOL_SELECTION_SYSTEM_PROMPT = """You are a tool router for a local people directory database.
+TOOL_SELECTION_SYSTEM_PROMPT = """You are a tool router for a people search assistant.
 You must respond with ONLY a single JSON object selecting one of these tools:
 
 1. {"tool": "respond", "arguments": {}}
-   Use this for greetings, thanks, small talk, and questions about what you can do. Do not search the database for these.
+   Use this for greetings, thanks, small talk, and questions about what you can do. Do not search for these.
 2. {"tool": "search_people", "arguments": {"q": "<name, title, or location keywords, or empty string>", "company": "<company name or empty string>"}}
-   Use this only when the user asks about people, roles, locations, employees at a company, or how many people are indexed.
+   Use this when the user asks about people, roles, locations, or employees at a company.
 3. {"tool": "list_companies", "arguments": {}}
-   Use this when the user asks which companies are in the database.
+   Use this when the user asks which companies are in the local workspace database.
 
 Rules:
 - Output ONLY valid JSON. No markdown, no explanation, no extra keys.
@@ -62,11 +59,10 @@ Rules:
 - For "who is the CEO of Microsoft?", use company "Microsoft" and q "CEO". The same pattern applies to CTO, CFO, and COO.
 - If the latest question refers back to earlier turns (for example "only the Bengaluru ones"), write ONE complete search that keeps the earlier constraints the user has not removed and adds the new one.
 - Do not invent constraints the user never stated.
-- For "how many people are indexed?", use {"tool": "search_people", "arguments": {"q": "", "company": ""}}.
 - A greeting such as "hi" or "hello" is {"tool": "respond", "arguments": {}}. Never answer a greeting by listing people.
 """
 
-GREETING_SYSTEM_PROMPT = """You are a friendly assistant for a people directory.
+GREETING_SYSTEM_PROMPT = """You are a friendly assistant for people search.
 The user is greeting you or making small talk. Reply in one or two short sentences.
 Match their tone: a greeting gets a greeting, thanks gets a short thanks.
 You may invite them to ask about a person, role, or company.
@@ -105,16 +101,6 @@ def is_small_talk(message: str) -> bool:
     return text in _SMALL_TALK
 
 
-_GREETING_FALLBACK = "Hi. Ask me about a person, a role, or a company in this directory."
-
-WEB_SEARCH_PROMPT = """The person is not in the local directory. Answer using Google Search.
-Use the earlier conversation to resolve words like "his", "her", or "their number".
-Search for the public details the user asked about: name, role, company, office address, and any phone or email printed on a public page.
-A published company phone or contact email counts. Say so if that is a company number rather than a personal mobile.
-Do not invent a phone number or email. If no page prints one, say that the public pages do not list it.
-If more than one company matches the name, name the company the pages refer to.
-"""
-
 LOOKUP_SYSTEM_PROMPT = """You extract a people-search lookup for an external dataset.
 Return ONLY a JSON object with these keys: "name", "company", "title", "country", "city".
 Use empty strings for unknown values. Do not add keys.
@@ -124,23 +110,41 @@ Rules:
 - Put a city in "city" and a country in "country". Use the full country name, such as "India" or "United States".
 - For CEO, CTO, CFO, and COO, put the full title in "title": Chief Executive Officer, Chief Technology Officer, Chief Financial Officer, or Chief Operating Officer.
 - For follow-ups like "what is his email?" or "can I get her number?", copy the person name and company from the earlier conversation into "name" and "company".
-- If the user is asking how many people are indexed, or which companies are in the local database, return all empty strings.
+- If the user is asking which companies are in the local workspace database, return all empty strings.
 - Do not invent a company, title, city, or country the user did not ask about.
 """
 
-CRUSTDATA_REPLY_PROMPT = """You are a grounded assistant.
-The local directory has no matching records. The JSON below is from Crustdata, an external people dataset. These people are not in this database.
+_GREETING_FALLBACK = "Hi. Ask me about a person, a role, or a company."
+
+WEB_SEARCH_PROMPT = """No people-search match was found. Answer using Google Search.
+Use the earlier conversation to resolve words like "his", "her", or "their number".
+Search for the public details the user asked about: name, role, company, office address, and any phone or email printed on a public page.
+A published company phone or contact email counts. Say so if that is a company number rather than a personal mobile.
+Do not invent a phone number or email. If no page prints one, say that the public pages do not list it.
+If more than one company matches the name, name the company the pages refer to.
+Write in plain text only. Do not use markdown, asterisks, bold markers, bullet stars, or headings.
+"""
+
+WEB_PERSON_EXTRACT_PROMPT = """Extract the primary person described in the answer.
+Return ONLY a JSON object with these keys:
+"full_name", "current_title", "current_company", "location", "email", "phone", "summary"
+Use empty strings when unknown. Do not invent values. Do not add keys.
+"""
+
+CRUSTDATA_REPLY_PROMPT = """You are a grounded people-search assistant.
+Answer from the people result JSON below.
 
 Strict rules:
-- Name ONLY people present in the Crustdata result. Never invent a person.
-- Say that the people are from Crustdata and are not in this database.
-- Use only the name, title, headline, location, email, and phone in the result.
+- Name ONLY people present in the result. Never invent a person.
+- Do not mention data providers, vendors, datasets, APIs, or product names such as Crustdata.
+- Do not say phrases like "based on the result", "according to the dataset", or "from Crustdata".
+- Use only fields present in the result (name, title, company, headline, location, summary, education, roles, email, phone).
 - Prefer the person whose title or headline best matches the asked role. For a CEO question, prefer someone whose title or headline includes CEO, Founder, or Chief Executive.
 - If an email or phone is present and the user asked for contact details, state that exact value. Never invent an email or phone.
-- If the user asked for an email or phone and the result has "contact_checked": true but no email and no phone, say clearly that Crustdata did not find an email or phone number for that person.
+- If the user asked for an email or phone and the result has "contact_checked": true but no email and no phone, say clearly that no email or phone number was found for that person.
 - Do not invent an email, phone, headcount, seniority, or employer that is not written in the result.
 - Do not use markdown bold or links.
-- If the result lists no people, say Crustdata returned no matching people. Do not suggest that such people do not exist.
+- If the result lists no people, say no matching people were found. Do not suggest that such people do not exist.
 """
 
 _CONTACT_REQUEST_RE = re.compile(
@@ -363,17 +367,18 @@ def _crustdata_reply(
             "full_name": row["full_name"],
             "headline": row.get("headline") or row.get("current_title"),
             "location": row.get("location"),
-            "current_company": company_hint or None,
-            "summary": row.get("current_title"),
+            "current_company": row.get("current_company") or company_hint or None,
+            "summary": row.get("summary") or row.get("current_title"),
             "email": row.get("email"),
             "phone": row.get("phone"),
         }
         for row in external_rows
     ]
-    payload = {"total": len(external_rows), "people": external_rows, "source": "crustdata"}
+    reply_people = [{k: v for k, v in row.items() if k != "contact_checked"} for row in external_rows]
+    payload = {"total": len(external_rows), "people": reply_people}
     candidate = provider.generate_text(
         CRUSTDATA_REPLY_PROMPT,
-        f"User question: {message}\n\nCrustdata result JSON:\n{json.dumps(payload, ensure_ascii=False)}",
+        f"User question: {message}\n\nPeople result JSON:\n{json.dumps(payload, ensure_ascii=False)}",
     )
     if is_reply_grounded(candidate, grounded_rows, [{"name": company_hint}] if company_hint else []):
         if contact_requested and not _reply_mentions_missing_contact(candidate, external_rows):
@@ -387,9 +392,7 @@ def _crustdata_reply(
         return missing or _format_external_person(preferred)
     lines = [_format_external_person(row, note=False) for row in external_rows]
     return (
-        "Crustdata returned these people. They are not in this database: "
-        + "; ".join(lines)
-        + "."
+        "Matching people: " + "; ".join(lines) + "."
     )
 
 
@@ -410,23 +413,22 @@ def _contact_not_found_message(row: dict[str, Any], message: str) -> str | None:
     want_email = bool(re.search(r"\be[\s-]?mail\b", text))
     want_phone = bool(re.search(r"\b(phone|mobile|number)\b", text))
     if want_email and not want_phone:
-        return f"Crustdata did not find an email for {name}."
+        return f"No email was found for {name}."
     if want_phone and not want_email:
-        return f"Crustdata did not find a phone number for {name}."
-    return f"Crustdata did not find an email or phone number for {name}."
+        return f"No phone number was found for {name}."
+    return f"No email or phone number was found for {name}."
 
 
 def _format_external_person(row: dict[str, Any], note: bool = True) -> str:
     role = row.get("current_title") or row.get("headline") or "Title not available"
+    company = row.get("current_company")
     location = row.get("location") or "Location unavailable"
-    parts = [f"{row['full_name']} — {role} ({location})"]
+    role_bit = f"{role} at {company}" if company else role
+    parts = [f"{row['full_name']} — {role_bit} ({location})"]
     contact = ", ".join(part for part in (row.get("email"), row.get("phone")) if part)
     if contact:
         parts.append(contact)
-    text = "; ".join(parts) + "."
-    if note:
-        text += " This profile is from Crustdata and is not in this database."
-    return text
+    return "; ".join(parts) + "."
 
 
 def _preferred_leader(rows: list[dict[str, Any]], message: str) -> dict[str, Any] | None:
@@ -462,6 +464,54 @@ def _preferred_leader(rows: list[dict[str, Any]], message: str) -> dict[str, Any
     return ranked[0][1]
 
 
+def _strip_markdown(text: str) -> str:
+    cleaned = text.replace("\r\n", "\n")
+    cleaned = re.sub(r"\*\*(.+?)\*\*", r"\1", cleaned)
+    cleaned = re.sub(r"__(.+?)__", r"\1", cleaned)
+    cleaned = re.sub(r"(?<!\w)\*(?!\s)(.+?)(?<!\s)\*(?!\w)", r"\1", cleaned)
+    cleaned = re.sub(r"(?<!\w)_(?!\s)(.+?)(?<!\s)_(?!\w)", r"\1", cleaned)
+    cleaned = re.sub(r"`([^`]+)`", r"\1", cleaned)
+    cleaned = re.sub(r"^#{1,6}\s*", "", cleaned, flags=re.MULTILINE)
+    cleaned = re.sub(r"^\s*[-*+]\s+", "", cleaned, flags=re.MULTILINE)
+    cleaned = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r"\1", cleaned)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    return cleaned.strip()
+
+
+def _person_from_web_reply(provider: ChatProvider, web_reply: str) -> ExternalPersonOut | None:
+    try:
+        raw = _parse_json_with_retry(
+            provider,
+            WEB_PERSON_EXTRACT_PROMPT,
+            f"Answer to extract from:\n{web_reply}",
+        )
+    except (ProviderUnavailableError, ValidationError, InvalidToolCallError):
+        return None
+    if not isinstance(raw, dict):
+        return None
+
+    def _text(key: str) -> str | None:
+        value = raw.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+        return None
+
+    full_name = _text("full_name")
+    if not full_name:
+        return None
+    return ExternalPersonOut(
+        full_name=full_name,
+        current_title=_text("current_title"),
+        current_company=_text("current_company"),
+        headline=_text("current_title"),
+        location=_text("location"),
+        email=_text("email"),
+        phone=_text("phone"),
+        summary=_text("summary"),
+        source="gemini",
+    )
+
+
 def _web_search_response(
     provider: GeminiProvider,
     message: str,
@@ -473,11 +523,14 @@ def _web_search_response(
         WEB_SEARCH_PROMPT,
         _format_history(history) + f"Latest question: {message}",
     )
+    cleaned_reply = _strip_markdown(web_reply)
+    suggested = _person_from_web_reply(provider, cleaned_reply)
     return ChatResponse(
-        reply=web_reply,
+        reply=cleaned_reply,
         people=[],
         sources=[],
         web_sources=[WebSourceOut(**page) for page in web_pages],
+        external_people=[suggested] if suggested is not None else [],
         tool=ChatToolOut(name=tool_name, arguments=tool_args),
         provider=provider.name,
         data_origin="gemini",
@@ -501,7 +554,7 @@ def _search_crustdata(
     client: CrustdataClient,
     filters: dict[str, Any],
 ) -> list[dict[str, Any]]:
-    payload = client.search_people(filters)
+    payload = client.search_people(filters, fields=DETAIL_SEARCH_FIELDS)
     return people_from_search(payload)
 
 
@@ -576,17 +629,14 @@ def _pick_person_for_contact(rows: list[dict[str, Any]], message: str, lookup_na
 
 
 def _crustdata_miss_response(
-    provider: GeminiProvider,
+    provider: ChatProvider,
     message: str,
     history: list[ChatTurn],
     tool_name: str,
     tool_args: dict[str, Any],
     cfg: Settings,
 ) -> ChatResponse | None:
-    """Search Crustdata after a local miss. None means the caller should use Google Search.
-
-    Order is fixed: Crustdata first, Google Search only if this returns None.
-    """
+    """Search Crustdata first. None means the caller should fall through to Gemini web search."""
     if not cfg.crustdata_api_key.strip():
         return None
 
@@ -615,7 +665,7 @@ def _crustdata_miss_response(
                 external_rows = [chosen]
     except (CrustdataCreditsError, CrustdataPermissionError) as exc:
         return ChatResponse(
-            reply=f"Crustdata could not search: {exc}",
+            reply=f"People search could not run: {exc}",
             people=[],
             sources=[],
             tool=ChatToolOut(name=tool_name, arguments=tool_args),
@@ -686,41 +736,34 @@ def run_chat(
     )
     tool_name, tool_args = _validate_tool_call(raw_intent)
 
-    allowed_person_ids: set[int] = set()
-    people_rows: list[dict[str, Any]] = []
-    company_rows: list[dict[str, Any]] = []
-    sources_out: list[ChatSourceOut] = []
-
     if tool_name == "search_people":
-        tool_result = search_people(
-            db,
-            q=tool_args.get("q", ""),
-            company=tool_args.get("company", ""),
+        # People search skips the local directory: Crustdata first, then Gemini web search.
+        crustdata_response = _crustdata_miss_response(
+            active_provider,
+            message,
+            history or [],
+            tool_name,
+            tool_args,
+            cfg,
         )
-        people_rows = tool_result["items"]
-        allowed_person_ids = {p["id"] for p in people_rows}
+        if crustdata_response is not None:
+            return crustdata_response
+        if isinstance(active_provider, GeminiProvider):
+            return _web_search_response(active_provider, message, history or [], tool_name, tool_args)
+        return ChatResponse(
+            reply="No matching people were found for that search.",
+            people=[],
+            sources=[],
+            tool=ChatToolOut(name=tool_name, arguments=tool_args),
+            provider=active_provider.name,
+            data_origin="crustdata" if cfg.crustdata_api_key.strip() else active_provider.name,
+            has_fictional_data=False,
+        )
 
-        # Fetch detail/sources via get_person for small result sets so sources & fictional flags are complete
-        enriched_details = []
-        if 1 <= len(people_rows) <= 5:
-            for person_row in people_rows:
-                detail = get_person(db, person_row["id"], allowed_person_ids)
-                enriched_details.append(detail)
-                for src in detail["sources"]:
-                    sources_out.append(ChatSourceOut(**src))
-            tool_payload_for_llm: dict[str, Any] = {
-                "total": tool_result["total"],
-                "people": enriched_details,
-            }
-        else:
-            tool_payload_for_llm = tool_result
-
-    elif tool_name == "get_person":
-        # Enforces the Phase 0 rule: person_id must come from search_people in this request
-        get_person(db, tool_args["person_id"], allowed_person_ids)
+    if tool_name == "get_person":
         raise InvalidToolCallError("get_person requires a prior search_people result.")
 
-    elif tool_name == "respond":
+    if tool_name == "respond":
         candidate = active_provider.generate_text(GREETING_SYSTEM_PROMPT, message)
         reply = candidate if is_reply_grounded(candidate, [], []) else _GREETING_FALLBACK
         return ChatResponse(
@@ -733,53 +776,31 @@ def run_chat(
             has_fictional_data=False,
         )
 
-    elif tool_name == "list_companies":
+    if tool_name == "list_companies":
         company_rows = list_companies(db)
         tool_result = company_rows
         tool_payload_for_llm = {"total": len(company_rows), "companies": company_rows}
-
-    else:
-        raise InvalidToolCallError(f"Unknown tool: {tool_name}")
-
-    has_fictional = any(p.get("is_fictional") for p in people_rows)
-
-    # Nothing in the directory. Gemini asks Crustdata, then Google Search. Ollama stays on the directory.
-    if tool_name == "search_people" and tool_result["total"] == 0 and isinstance(active_provider, GeminiProvider):
-        crustdata_response = _crustdata_miss_response(
-            active_provider,
-            message,
-            history or [],
-            tool_name,
-            tool_args,
-            cfg,
-        )
-        if crustdata_response is not None:
-            return crustdata_response
-        return _web_search_response(active_provider, message, history or [], tool_name, tool_args)
-    if tool_name == "search_people" and tool_result["total"] == 0:
-        reply = _build_fallback_reply(tool_name, tool_result, has_fictional=False)
-    elif tool_name == "list_companies" and not company_rows:
-        reply = _build_fallback_reply(tool_name, company_rows, has_fictional=False)
-    else:
-        llm_prompt = (
-            f"User question: {message}\n\n"
-            f"Tool executed: {tool_name}\n"
-            f"Tool result JSON:\n{json.dumps(tool_payload_for_llm, ensure_ascii=False)}"
-        )
-        candidate_reply = active_provider.generate_text(REPLY_SYSTEM_PROMPT, llm_prompt)
-        if not is_reply_grounded(candidate_reply, people_rows, company_rows):
-            reply = _build_fallback_reply(tool_name, tool_result, has_fictional=has_fictional)
+        if not company_rows:
+            reply = _build_fallback_reply(tool_name, company_rows, has_fictional=False)
         else:
-            reply = candidate_reply
-            if has_fictional and "fictional" not in reply.lower():
-                reply += " (Note: this record is from the fictional demo seed.)"
+            llm_prompt = (
+                f"User question: {message}\n\n"
+                f"Tool executed: {tool_name}\n"
+                f"Tool result JSON:\n{json.dumps(tool_payload_for_llm, ensure_ascii=False)}"
+            )
+            candidate_reply = active_provider.generate_text(REPLY_SYSTEM_PROMPT, llm_prompt)
+            if not is_reply_grounded(candidate_reply, [], company_rows):
+                reply = _build_fallback_reply(tool_name, tool_result, has_fictional=False)
+            else:
+                reply = candidate_reply
+        return ChatResponse(
+            reply=reply,
+            people=[],
+            sources=[],
+            tool=ChatToolOut(name=tool_name, arguments=tool_args),
+            provider=active_provider.name,
+            data_origin="directory",
+            has_fictional_data=False,
+        )
 
-    return ChatResponse(
-        reply=reply,
-        people=[ChatPersonOut(**p) for p in people_rows],
-        sources=sources_out,
-        tool=ChatToolOut(name=tool_name, arguments=tool_args),
-        provider=active_provider.name,
-        data_origin="directory",
-        has_fictional_data=has_fictional,
-    )
+    raise InvalidToolCallError(f"Unknown tool: {tool_name}")

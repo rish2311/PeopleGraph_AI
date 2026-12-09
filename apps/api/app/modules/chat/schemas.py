@@ -68,19 +68,40 @@ class WebSourceOut(BaseModel):
     url: str
 
 
+class ExternalRoleOut(BaseModel):
+    company: str | None = None
+    title: str | None = None
+
+
+class ExternalEducationOut(BaseModel):
+    school: str | None = None
+    degree: str | None = None
+
+
 class ExternalPersonOut(BaseModel):
     """A person returned by Crustdata. Not a row in the local index."""
+
+    model_config = ConfigDict(extra="ignore")
 
     crustdata_person_id: int | None = None
     full_name: str
     headline: str | None = None
     current_title: str | None = None
+    current_company: str | None = None
+    summary: str | None = None
     location: str | None = None
+    city: str | None = None
+    state: str | None = None
+    country: str | None = None
+    languages: list[str] = Field(default_factory=list)
+    current_roles: list[ExternalRoleOut] = Field(default_factory=list)
+    past_roles: list[ExternalRoleOut] = Field(default_factory=list)
+    education: list[ExternalEducationOut] = Field(default_factory=list)
     profile_url: str | None = None
     email: str | None = None
     email_status: str | None = None
     phone: str | None = None
-    source: Literal["crustdata"] = "crustdata"
+    source: Literal["crustdata", "gemini"] = "crustdata"
 
 
 class EnrichContactRequest(BaseModel):

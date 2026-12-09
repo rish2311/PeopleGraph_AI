@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
-import { ArrowRight, Eye, EyeOff, GitBranch, LockKeyhole, Mail, Network, Sparkles } from 'lucide-react';
+import { ArrowRight, Eye, EyeOff, LockKeyhole, Mail, Network, Sparkles } from 'lucide-react';
 import { loginAccount } from '@/lib/api';
 import { setSessionUser } from '@/lib/auth';
 
@@ -76,8 +76,6 @@ export default function LoginPage() {
             <button className="submit-button" type="submit" disabled={busy}>{busy ? 'Signing in…' : <>Sign in <ArrowRight size={17} /></>}</button>
             {message && <p className="form-message" role="status" data-error={messageIsError}>{message}</p>}
           </form>
-          <div className="form-divider"><span>OR CONTINUE WITH</span></div>
-          <button className="sso-button" type="button" onClick={() => { setMessageIsError(false); setMessage('Single sign-on can be enabled when your workspace authentication is connected.'); }}><GitBranch size={16} /> Continue with SSO</button>
           <p className="signup-line">New to PeopleGraph? <Link href="/register">Create an account <ArrowRight size={13} /></Link></p>
         </div>
         <div className="panel-foot"><span>© 2025 PeopleGraph AI</span><a href="#privacy">Privacy &amp; security</a></div>

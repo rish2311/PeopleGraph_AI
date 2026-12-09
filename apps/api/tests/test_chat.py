@@ -50,18 +50,25 @@ def test_follow_up_sends_earlier_turns_to_router(db_session: Session):
         json_responses=[
             json.dumps({"tool": "search_people", "arguments": {"q": "Bengaluru", "company": "Example Systems"}})
         ],
-        text_response="Avery Demo is a Backend Engineer in Bengaluru (fictional demo record).",
+        text_response="unused",
     )
     history = [
         ChatTurn(role="user", content="Who works at Example Systems?"),
-        ChatTurn(role="assistant", content="Found 1 indexed record(s): Avery Demo at Example Systems (fictional)."),
+        ChatTurn(role="assistant", content="Found people at Example Systems."),
     ]
-    result = run_chat(db_session, "Only the Bengaluru ones", provider=provider, history=history)
+    result = run_chat(
+        db_session,
+        "Only the Bengaluru ones",
+        provider=provider,
+        history=history,
+        cfg=Settings(chat_provider="ollama", crustdata_api_key=""),
+    )
 
     assert "Who works at Example Systems?" in provider.json_prompts[0]
     assert "Latest question: Only the Bengaluru ones" in provider.json_prompts[0]
     assert result.tool.arguments == {"q": "Bengaluru", "company": "Example Systems"}
-    assert [p.full_name for p in result.people] == ["Avery Demo"]
+    assert result.people == []
+    assert result.external_people == []
 
 
 def test_chat_history_limits_are_enforced(client: TestClient):
@@ -207,11 +214,17 @@ def test_empty_match_returns_zero_and_does_not_name_a_person(db_session: Session
         json_responses=[json.dumps({"tool": "search_people", "arguments": {"q": "", "company": "Acme Corp"}})],
         text_response="Should not even be called for empty results.",
     )
-    result = run_chat(db_session, "Who works at Acme Corp?", provider=provider)
+    result = run_chat(
+        db_session,
+        "Who works at Acme Corp?",
+        provider=provider,
+        cfg=Settings(chat_provider="ollama", crustdata_api_key=""),
+    )
     assert result.people == []
+    assert result.external_people == []
     assert result.sources == []
     assert provider.text_calls == 0
-    assert "no indexed people match" in result.reply.lower()
+    assert "no matching people" in result.reply.lower()
     assert "Avery" not in result.reply
     assert result.web_sources == []
 
@@ -303,20 +316,24 @@ def test_web_follow_up_includes_the_earlier_person(client: TestClient, monkeypat
     assert "+1-555-0199" in res.json()["reply"]
 
 
-def test_hallucinated_person_in_model_reply_is_replaced_with_db_fallback(db_session: Session):
+def test_people_search_skips_local_directory_without_crustdata(db_session: Session):
     provider = StubProvider(
         name="ollama",
         json_responses=[json.dumps({"tool": "search_people", "arguments": {"q": "", "company": "Example Systems"}})],
         text_response="Avery Demo and Jane Smith both work at Example Systems.",
     )
-    result = run_chat(db_session, "Who works at Example Systems?", provider=provider)
-    assert len(result.people) == 1
-    assert result.people[0].full_name == "Avery Demo"
+    result = run_chat(
+        db_session,
+        "Who works at Example Systems?",
+        provider=provider,
+        cfg=Settings(chat_provider="ollama", crustdata_api_key=""),
+    )
+    assert result.people == []
+    assert result.external_people == []
     assert "Jane Smith" not in result.reply
-    assert "Avery Demo" in result.reply
-    assert "fictional" in result.reply.lower()
-    assert result.has_fictional_data is True
-    assert len(result.sources) == 1
+    assert "Avery Demo" not in result.reply
+    assert "No matching people" in result.reply
+    assert result.has_fictional_data is False
 
 
 def test_is_reply_grounded_helper():
@@ -326,7 +343,10 @@ def test_is_reply_grounded_helper():
 
 
 def test_chat_endpoint_uses_ollama_only_when_selected(client: TestClient, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr("app.modules.chat.router.settings", Settings(chat_provider="ollama", gemini_api_key="unused-key"))
+    monkeypatch.setattr(
+        "app.modules.chat.router.settings",
+        Settings(chat_provider="ollama", gemini_api_key="unused-key", crustdata_api_key=""),
+    )
 
     def fake_post(url: str, **kwargs):
         assert "11434/api/chat" in url
@@ -335,7 +355,7 @@ def test_chat_endpoint_uses_ollama_only_when_selected(client: TestClient, monkey
         if body.get("format") == "json":
             content = json.dumps({"tool": "search_people", "arguments": {"q": "", "company": "Example Systems"}})
         else:
-            content = "Avery Demo works as a Backend Engineer at Example Systems (fictional demo record)."
+            content = "unused"
         return httpx.Response(200, json={"message": {"content": content}}, request=httpx.Request("POST", url))
 
     with patch("app.modules.chat.providers.httpx.post", side_effect=fake_post):
@@ -345,26 +365,44 @@ def test_chat_endpoint_uses_ollama_only_when_selected(client: TestClient, monkey
     data = res.json()
     assert data["provider"] == "ollama"
     assert data["tool"]["name"] == "search_people"
-    assert len(data["people"]) == 1
-    assert data["people"][0]["full_name"] == "Avery Demo"
-    assert data["has_fictional_data"] is True
-    assert len(data["sources"]) == 1
+    assert data["people"] == []
+    assert data["external_people"] == []
+    assert "No matching people" in data["reply"]
 
 
 def test_chat_endpoint_uses_gemini_only_when_selected(client: TestClient, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(
         "app.modules.chat.router.settings",
-        Settings(chat_provider="gemini", gemini_api_key="test-gemini-key", gemini_model="gemini-3.8-flash"),
+        Settings(
+            chat_provider="gemini",
+            gemini_api_key="test-gemini-key",
+            gemini_model="gemini-3.8-flash",
+            crustdata_api_key="",
+        ),
     )
 
     def fake_post(url: str, **kwargs):
         assert "generativelanguage.googleapis.com" in url
         assert "11434" not in url
-        gen_cfg = kwargs["json"]["generationConfig"]
+        body = kwargs["json"]
+        if body.get("tools"):
+            text = "Public pages list Avery Demo as a Backend Engineer in Bengaluru."
+            payload = {
+                "candidates": [{
+                    "content": {"parts": [{"text": text}]},
+                    "groundingMetadata": {
+                        "groundingChunks": [
+                            {"web": {"uri": "https://example.com/avery", "title": "Avery profile"}},
+                        ]
+                    },
+                }]
+            }
+            return httpx.Response(200, json=payload, request=httpx.Request("POST", url))
+        gen_cfg = body["generationConfig"]
         if gen_cfg.get("responseMimeType") == "application/json":
             text = json.dumps({"tool": "search_people", "arguments": {"q": "Bengaluru", "company": ""}})
         else:
-            text = "Avery Demo is a Backend Engineer in Bengaluru (fictional)."
+            text = "unused"
         payload = {"candidates": [{"content": {"parts": [{"text": text}]}}]}
         return httpx.Response(200, json=payload, request=httpx.Request("POST", url))
 
@@ -374,7 +412,9 @@ def test_chat_endpoint_uses_gemini_only_when_selected(client: TestClient, monkey
     assert res.status_code == 200
     data = res.json()
     assert data["provider"] == "gemini"
-    assert data["people"][0]["full_name"] == "Avery Demo"
+    assert data["people"] == []
+    assert "Avery Demo" in data["reply"]
+    assert data["data_origin"] == "gemini"
 
 
 def test_gemini_error_never_leaks_api_key(client: TestClient, monkeypatch: pytest.MonkeyPatch):
@@ -469,7 +509,12 @@ def test_gemini_asks_crustdata_before_web_search(client: TestClient, monkeypatch
             assert url.endswith("/person/search")
             body = kwargs["json"]
             assert body["limit"] == 10
-            assert body["fields"] == ["basic_profile", "social_handles"]
+            assert body["fields"] == [
+                "basic_profile",
+                "social_handles",
+                "experience",
+                "education",
+            ]
             by_field = {item["field"]: item for item in body["filters"]["conditions"] if "field" in item}
             assert by_field["experience.employment_details.current.company_name"]["type"] == "(.)"
             assert by_field["experience.employment_details.current.company_name"]["value"] == "Synapse"
@@ -509,7 +554,7 @@ def test_gemini_asks_crustdata_before_web_search(client: TestClient, monkeypatch
         system = body["system_instruction"]["parts"][0]["text"]
         if "tool router" in system:
             text = json.dumps({"tool": "search_people", "arguments": {"q": "CEO", "company": "Synapse"}})
-        elif "external dataset" in system and "Crustdata result" not in system:
+        elif "people-search lookup" in system or "external dataset" in system:
             text = json.dumps(
                 {
                     "name": "",
@@ -520,10 +565,7 @@ def test_gemini_asks_crustdata_before_web_search(client: TestClient, monkeypatch
                 }
             )
         else:
-            text = (
-                "Priya Shah is Chief Executive Officer in Bengaluru. "
-                "This profile is from Crustdata and is not in this database."
-            )
+            text = "Priya Shah is Chief Executive Officer in Bengaluru."
         return httpx.Response(
             200,
             json={"candidates": [{"content": {"parts": [{"text": text}]}}]},
@@ -541,7 +583,7 @@ def test_gemini_asks_crustdata_before_web_search(client: TestClient, monkeypatch
     assert data["external_people"][0]["source"] == "crustdata"
     assert data["data_origin"] == "crustdata"
     assert "Priya Shah" in data["reply"]
-    assert "not in this database" in data["reply"].lower()
+    assert "crustdata" not in data["reply"].lower()
     assert any(url.endswith("/person/search") for url in seen_urls)
     assert not any("/person/enrich" in url or "/person/contact" in url for url in seen_urls)
     assert not any("google_search" in url for url in seen_urls)
@@ -600,7 +642,7 @@ def test_contact_follow_up_says_when_email_was_not_found(client: TestClient, mon
         system = body["system_instruction"]["parts"][0]["text"]
         if "tool router" in system:
             text = json.dumps({"tool": "search_people", "arguments": {"q": "Afreen Ansari", "company": ""}})
-        elif "external dataset" in system and "Crustdata result" not in system:
+        elif "people-search lookup" in system or "external dataset" in system:
             text = json.dumps({"name": "Afreen Ansari", "company": "", "title": "", "country": "", "city": ""})
         else:
             text = "Afreen Ansari is a Full-stack Developer in Ahmedabad."
@@ -619,7 +661,7 @@ def test_contact_follow_up_says_when_email_was_not_found(client: TestClient, mon
                     {"role": "user", "content": "who is Afreen Ansari"},
                     {
                         "role": "assistant",
-                        "content": "Afreen Ansari — Full-stack Developer. This profile is from Crustdata.",
+                        "content": "Afreen Ansari — Full-stack Developer.",
                     },
                 ],
             },
@@ -629,7 +671,7 @@ def test_contact_follow_up_says_when_email_was_not_found(client: TestClient, mon
     data = res.json()
     assert data["external_people"][0]["full_name"] == "Afreen Ansari"
     assert data["external_people"][0]["email"] is None
-    assert data["reply"] == "Crustdata did not find an email for Afreen Ansari."
+    assert data["reply"] == "No email was found for Afreen Ansari."
 
 
 def test_contact_follow_up_enriches_only_one_crustdata_person(client: TestClient, monkeypatch: pytest.MonkeyPatch):
@@ -702,15 +744,12 @@ def test_contact_follow_up_enriches_only_one_crustdata_person(client: TestClient
         system = body["system_instruction"]["parts"][0]["text"]
         if "tool router" in system:
             text = json.dumps({"tool": "search_people", "arguments": {"q": "Arpit Soni", "company": "Creware Technologies"}})
-        elif "external dataset" in system and "Crustdata result" not in system:
+        elif "people-search lookup" in system or "external dataset" in system:
             text = json.dumps(
                 {"name": "Arpit Soni", "company": "Creware Technologies", "title": "", "country": "", "city": ""}
             )
         else:
-            text = (
-                "Arpit Soni's business email is arpit@creware.asia. "
-                "This profile is from Crustdata and is not in this database."
-            )
+            text = "Arpit Soni's business email is arpit@creware.asia."
         return httpx.Response(
             200,
             json={"candidates": [{"content": {"parts": [{"text": text}]}}]},
@@ -719,7 +758,7 @@ def test_contact_follow_up_enriches_only_one_crustdata_person(client: TestClient
 
     history = [
         {"role": "user", "content": "Who is the CEO of creware technologies?"},
-        {"role": "assistant", "content": "Arpit Soni — Founder at Creware Technologies. From Crustdata."},
+        {"role": "assistant", "content": "Arpit Soni — Founder at Creware Technologies."},
     ]
     with _patch_chat_http(fake_post)[0], _patch_chat_http(fake_post)[1]:
         res = client.post(

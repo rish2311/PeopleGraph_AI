@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
-import { ArrowLeft, Eye, Mail, Pencil, Play, Plus, Search, Send, Trash2 } from 'lucide-react';
+import { ArrowLeft, Eye, Mail, MoreHorizontal, Pencil, Play, Plus, Search, Send, Trash2 } from 'lucide-react';
 import AppShell from '@/components/AppShell';
 import AddLeadsToCampaignDialog from '@/components/AddLeadsToCampaignDialog';
 import GeneratedEmailDialog from '@/components/GeneratedEmailDialog';
@@ -48,7 +48,28 @@ export default function CampaignDetailPage() {
   const [hasMailbox, setHasMailbox] = useState(false);
   const [previewEmail, setPreviewEmail] = useState<GeneratedCampaignEmail | null>(null);
   const [watchingExecutionId, setWatchingExecutionId] = useState<string | null>(null);
+  const [openMenuId, setOpenMenuId] = useState<number | null>(null);
+  const menuRootRef = useRef<HTMLDivElement>(null);
   const pollStopRef = useRef(false);
+
+  useEffect(() => {
+    if (openMenuId == null) return;
+
+    function handlePointer(event: MouseEvent) {
+      if (!menuRootRef.current?.contains(event.target as Node)) setOpenMenuId(null);
+    }
+
+    function handleKey(event: KeyboardEvent) {
+      if (event.key === 'Escape') setOpenMenuId(null);
+    }
+
+    document.addEventListener('mousedown', handlePointer);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handlePointer);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [openMenuId]);
 
   useEffect(() => {
     if (!Number.isFinite(campaignId) || campaignId < 1) {
@@ -525,7 +546,7 @@ export default function CampaignDetailPage() {
           )}
 
           <div className="people-table-scroll">
-            <table className="people-table">
+            <table className="people-table campaign-members-table">
               <thead>
                 <tr>
                   <th scope="col">Name</th>
@@ -597,7 +618,7 @@ export default function CampaignDetailPage() {
                           )}
                         </div>
                       </td>
-                      <td>
+                      <td className="campaign-members-actions">
                         <div className="people-table-row-actions">
                           {hasDraft(member) && (
                             <button
@@ -608,7 +629,7 @@ export default function CampaignDetailPage() {
                               onClick={() => openExistingEmail(member)}
                             >
                               <Eye size={13} />
-                              View email
+                              View
                             </button>
                           )}
                           <button
@@ -629,18 +650,50 @@ export default function CampaignDetailPage() {
                                 ? 'Regenerating…'
                                 : 'Generating…'
                               : canRegenerate(member)
-                                ? 'Regenerate email'
-                                : 'Generate email'}
+                                ? 'Regenerate'
+                                : 'Generate'}
                           </button>
-                          <button
-                            type="button"
-                            className="people-table-icon-button people-table-icon-danger"
-                            aria-label={`Remove ${member.full_name}`}
-                            disabled={removingId === member.member_id}
-                            onClick={() => void handleRemove(member)}
+                          <div
+                            className="people-table-row-menu"
+                            ref={openMenuId === member.member_id ? menuRootRef : undefined}
                           >
-                            <Trash2 size={13} />
-                          </button>
+                            <button
+                              type="button"
+                              className="people-table-icon-button"
+                              aria-label={`More actions for ${member.full_name}`}
+                              aria-haspopup="menu"
+                              aria-expanded={openMenuId === member.member_id}
+                              title="More actions"
+                              onClick={() =>
+                                setOpenMenuId((current) =>
+                                  current === member.member_id ? null : member.member_id,
+                                )
+                              }
+                            >
+                              <MoreHorizontal size={13} />
+                            </button>
+                            {openMenuId === member.member_id && (
+                              <div
+                                className="people-table-row-menu-panel"
+                                role="menu"
+                                aria-label={`Actions for ${member.full_name}`}
+                              >
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  className="people-table-row-menu-item people-table-row-menu-item-danger"
+                                  disabled={removingId === member.member_id}
+                                  onClick={() => {
+                                    setOpenMenuId(null);
+                                    void handleRemove(member);
+                                  }}
+                                >
+                                  <Trash2 size={13} />
+                                  {removingId === member.member_id ? 'Removing…' : 'Remove'}
+                                </button>
+                              </div>
+                            )}
+                          </div>
                         </div>
                       </td>
                     </tr>

@@ -16,17 +16,36 @@ type ChatPerson = {
 
 type WebSource = { title: string; url: string };
 
+type ExternalRole = {
+  company: string | null;
+  title: string | null;
+};
+
+type ExternalEducation = {
+  school: string | null;
+  degree: string | null;
+};
+
 type ExternalPerson = {
   crustdata_person_id: number | null;
   full_name: string;
   headline: string | null;
   current_title: string | null;
+  current_company?: string | null;
+  summary?: string | null;
   location: string | null;
+  city?: string | null;
+  state?: string | null;
+  country?: string | null;
+  languages?: string[];
+  current_roles?: ExternalRole[];
+  past_roles?: ExternalRole[];
+  education?: ExternalEducation[];
   profile_url: string | null;
   email?: string | null;
   email_status?: string | null;
   phone?: string | null;
-  source: 'crustdata';
+  source: 'crustdata' | 'gemini';
 };
 
 type DataOrigin = 'directory' | 'crustdata' | 'gemini' | 'ollama';
@@ -50,7 +69,7 @@ type EnrichContactOut = {
 
 const ORIGIN_LABEL: Record<DataOrigin, string> = {
   directory: 'Directory',
-  crustdata: 'Crustdata',
+  crustdata: 'People search',
   gemini: 'Gemini',
   ollama: 'Ollama',
 };
@@ -68,9 +87,9 @@ const MAX_HISTORY_TURNS = 6;
 const MAX_MESSAGE_CHARS = 500;
 
 const EXAMPLES = [
-  'How many people are indexed?',
-  'Find people by company name.',
-  'Who is in my directory?',
+  'Who is the CEO of Synapse?',
+  'Find founders in Bengaluru.',
+  'Find people at Creware.',
 ];
 
 export default function ChatPanel() {
@@ -148,7 +167,7 @@ export default function ChatPanel() {
         <div className="card-heading">
           <div>
             <h2 className="pane-title">AI chat</h2>
-            <p>Ask about people and companies in your directory.</p>
+            <p>Ask about people and companies. Follow-up questions work too.</p>
           </div>
         </div>
         <button type="button" className="link-btn" onClick={() => setMessages([])} disabled={busy || messages.length === 0}>
@@ -158,7 +177,7 @@ export default function ChatPanel() {
       <div className="thread">
         {messages.length === 0 && !busy && (
           <div className="empty">
-            <p>Ask about the people and companies in your database. Follow-up questions work too.</p>
+            <p>Ask about people and companies. Follow-up questions work too.</p>
             <div className="examples" aria-label="Example questions">
               {EXAMPLES.map((example) => (
                 <button key={example} type="button" className="example-chip" onClick={() => send(example)}>
@@ -207,10 +226,25 @@ export default function ChatPanel() {
   );
 }
 
+function stripMarkdown(text: string): string {
+  return text
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/\*\*/g, '')
+    .replace(/^#{1,6}\s*/gm, '')
+    .replace(/^\s*[-*+]\s+/gm, '')
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 function originFromResponse(d: ChatResponse): DataOrigin {
   if (d.data_origin) return d.data_origin;
-  if ((d.external_people?.length ?? 0) > 0) return 'crustdata';
-  if ((d.web_sources?.length ?? 0) > 0) return 'gemini';
+  if ((d.external_people?.length ?? 0) > 0 && d.external_people!.some((p) => p.source === 'crustdata')) {
+    return 'crustdata';
+  }
+  if ((d.web_sources?.length ?? 0) > 0 || d.external_people?.some((p) => p.source === 'gemini')) {
+    return 'gemini';
+  }
   if (d.people.length > 0) return 'directory';
   return d.provider;
 }
@@ -232,7 +266,7 @@ function AssistantMessage({
       <div className="reply-meta">
         <span className={`origin-capsule origin-${origin}`}>{ORIGIN_LABEL[origin]}</span>
       </div>
-      <p className="reply-text">{d.reply}</p>
+      <p className="reply-text">{stripMarkdown(d.reply)}</p>
 
       {(d.external_people?.length ?? 0) > 0 && (
         <div className="results">
@@ -288,6 +322,14 @@ function AssistantMessage({
   );
 }
 
+function formatRole(role: ExternalRole): string {
+  return [role.title, role.company].filter(Boolean).join(' @ ') || '—';
+}
+
+function formatEducation(item: ExternalEducation): string {
+  return [item.degree, item.school].filter(Boolean).join(' · ') || '—';
+}
+
 function ExternalPersonCard({
   person,
   onEnriched,
@@ -302,7 +344,12 @@ function ExternalPersonCard({
   const [checked, setChecked] = useState(false);
   const [addedToLeads, setAddedToLeads] = useState(false);
   const canEnrich = !person.email && Boolean(person.crustdata_person_id || person.profile_url);
-  const subtitle = [person.current_title || person.headline].filter(Boolean).join('');
+  const title = person.current_title || person.headline;
+  const company = person.current_company;
+  const languages = person.languages ?? [];
+  const pastRoles = (person.past_roles ?? []).slice(0, 3).map(formatRole);
+  const education = (person.education ?? []).slice(0, 3).map(formatEducation);
+  const locationDetail = [person.city, person.state, person.country].filter(Boolean).join(' · ');
 
   async function getEmail() {
     if (loading || !canEnrich) return;
@@ -350,6 +397,7 @@ function ExternalPersonCard({
       await createManualLead({
         full_name: person.full_name,
         headline: person.current_title || person.headline || undefined,
+        company: person.current_company || undefined,
         location: person.location || undefined,
         email: person.email || undefined,
         phone: person.phone || undefined,
@@ -364,7 +412,7 @@ function ExternalPersonCard({
   }
 
   return (
-    <article className="person">
+    <article className="person person-detailed">
       <div className="avatar">
         {person.full_name
           .split(' ')
@@ -374,26 +422,41 @@ function ExternalPersonCard({
       </div>
       <div>
         <h3>{person.full_name}</h3>
-        {subtitle && <p>{subtitle}</p>}
+        {title && (
+          <p>
+            {title}
+            {company ? ` at ${company}` : ''}
+          </p>
+        )}
+        {person.headline && person.headline !== title && <small>{person.headline}</small>}
+        {person.summary && <small className="person-summary">{person.summary}</small>}
         {person.location && <small>{person.location}</small>}
-        {(person.email || person.phone) && (
-          <small className="contact">
-            {[person.email, person.phone].filter(Boolean).join(' · ')}
-            {person.email_status ? ` (${person.email_status})` : ''}
-          </small>
-        )}
-        {person.profile_url && (
-          <small className="contact">
-            <a href={person.profile_url} target="_blank" rel="noreferrer">
-              Profile
-            </a>
-          </small>
-        )}
+        {locationDetail && locationDetail !== person.location && <small>{locationDetail}</small>}
+        {languages.length > 0 && <small>Languages: {languages.join(', ')}</small>}
+        {education.length > 0 && <small>Education: {education.join('; ')}</small>}
+        {pastRoles.length > 0 && <small>Past: {pastRoles.join('; ')}</small>}
+        <small className="contact">
+          {person.email
+            ? `${person.email}${person.email_status ? ` (${person.email_status})` : ''}`
+            : 'Email unavailable'}
+          {' · '}
+          {person.phone || 'Phone unavailable'}
+        </small>
         <div className="person-actions">
           {canEnrich && !checked && (
             <button type="button" className="enrich-btn" onClick={getEmail} disabled={loading || addingLead}>
               {loading ? 'Getting email…' : 'Get email'}
             </button>
+          )}
+          {person.profile_url && (
+            <a
+              href={person.profile_url}
+              target="_blank"
+              rel="noreferrer"
+              className="enrich-btn"
+            >
+              LinkedIn
+            </a>
           )}
           <button
             type="button"
@@ -401,7 +464,7 @@ function ExternalPersonCard({
             onClick={addToLeads}
             disabled={addingLead || addedToLeads || loading}
           >
-            {addingLead ? 'Adding…' : addedToLeads ? 'Added to leads' : 'Add to leads'}
+            {addingLead ? 'Adding…' : addedToLeads ? 'Added to leads' : 'Add to lead'}
           </button>
         </div>
         {status && <small className="enrich-status">{status}</small>}

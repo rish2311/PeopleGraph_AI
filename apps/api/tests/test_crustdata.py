@@ -2,7 +2,10 @@ from unittest.mock import patch
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
 
+from app.core.config import Settings
+from app.main import app
 from app.modules.crustdata.client import (
     CrustdataClient,
     CrustdataCreditsError,
@@ -93,12 +96,27 @@ def test_people_from_search_keeps_only_reply_fields():
                         "name": "Priya Shah",
                         "headline": "Chief Executive Officer at Synapse",
                         "current_title": "Chief Executive Officer",
-                        "location": {"full_location": "Bengaluru, India"},
+                        "summary": "Builds B2B products.",
+                        "languages": ["English", "Hindi"],
+                        "location": {
+                            "full_location": "Bengaluru, Karnataka, India",
+                            "city": "Bengaluru",
+                            "state": "Karnataka",
+                            "country": "India",
+                        },
                     },
                     "social_handles": {
                         "professional_network_identifier": {"profile_url": "https://www.linkedin.com/in/priya-shah"}
                     },
-                    "experience": {"should": "be dropped"},
+                    "experience": {
+                        "employment_details": {
+                            "current": [{"name": "Synapse", "title": "Chief Executive Officer"}],
+                            "past": [{"name": "Acme", "title": "VP Product"}],
+                        }
+                    },
+                    "education": {
+                        "schools": [{"school": "IIT Bombay", "degree": "B.Tech"}]
+                    },
                 },
                 {"basic_profile": {"name": "  "}},
             ]
@@ -110,7 +128,16 @@ def test_people_from_search_keeps_only_reply_fields():
             "full_name": "Priya Shah",
             "headline": "Chief Executive Officer at Synapse",
             "current_title": "Chief Executive Officer",
-            "location": "Bengaluru, India",
+            "current_company": "Synapse",
+            "summary": "Builds B2B products.",
+            "location": "Bengaluru, Karnataka, India",
+            "city": "Bengaluru",
+            "state": "Karnataka",
+            "country": "India",
+            "languages": ["English", "Hindi"],
+            "current_roles": [{"company": "Synapse", "title": "Chief Executive Officer"}],
+            "past_roles": [{"company": "Acme", "title": "VP Product"}],
+            "education": [{"school": "IIT Bombay", "degree": "B.Tech"}],
             "profile_url": "https://www.linkedin.com/in/priya-shah",
         }
     ]
@@ -178,3 +205,75 @@ def test_500_gives_up_after_three_attempts(monkeypatch: pytest.MonkeyPatch):
             )
 
     assert calls["n"] == 3
+
+
+def test_crustdata_search_endpoint_returns_people(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(
+        "app.modules.crustdata.router.settings",
+        Settings(crustdata_api_key="test-crustdata-key"),
+    )
+
+    def fake_post(url: str, **kwargs):
+        assert url.endswith("/person/search")
+        assert kwargs["json"]["filters"]["field"] == "basic_profile.name"
+        assert kwargs["json"]["filters"]["value"] == "Ada"
+        assert kwargs["json"]["fields"] == [
+            "basic_profile",
+            "social_handles",
+            "experience",
+            "education",
+        ]
+        return httpx.Response(
+            200,
+            json={
+                "profiles": [
+                    {
+                        "crustdata_person_id": 9,
+                        "basic_profile": {
+                            "name": "Ada Lovelace",
+                            "headline": "Mathematician",
+                            "current_title": "Analyst",
+                            "location": "London",
+                        },
+                        "social_handles": {
+                            "professional_network_identifier": {
+                                "profile_url": "https://www.linkedin.com/in/ada"
+                            }
+                        },
+                        "experience": {
+                            "employment_details": {
+                                "current": [{"name": "Analytical Engines", "title": "Analyst"}]
+                            }
+                        },
+                        "education": {"schools": [{"school": "University of London", "degree": "B.A."}]},
+                    }
+                ],
+                "total_count": 1,
+            },
+            request=httpx.Request("POST", url),
+        )
+
+    with patch("app.modules.crustdata.client.httpx.post", side_effect=fake_post):
+        res = TestClient(app).post("/api/v1/crustdata/search", json={"name": "Ada", "limit": 10})
+
+    assert res.status_code == 200
+    data = res.json()
+    assert data["total"] == 1
+    assert data["items"][0]["full_name"] == "Ada Lovelace"
+    assert data["items"][0]["crustdata_person_id"] == 9
+    assert data["items"][0]["source"] == "crustdata"
+
+
+def test_crustdata_search_endpoint_requires_a_filter():
+    res = TestClient(app).post("/api/v1/crustdata/search", json={})
+    assert res.status_code == 422
+
+
+def test_crustdata_search_endpoint_requires_api_key(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(
+        "app.modules.crustdata.router.settings",
+        Settings(crustdata_api_key=""),
+    )
+    res = TestClient(app).post("/api/v1/crustdata/search", json={"company": "Creware"})
+    assert res.status_code == 500
+    assert "not configured" in res.json()["detail"].lower()

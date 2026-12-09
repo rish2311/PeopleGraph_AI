@@ -6,6 +6,7 @@ import {
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
+  LoaderCircle,
   Megaphone,
   Pencil,
   Search,
@@ -55,7 +56,7 @@ export default function PeopleDirectoryTable({
   const [query, setQuery] = useState('');
   const [draftQuery, setDraftQuery] = useState('');
   const [data, setData] = useState<DirectoryResult>({ total: 0, items: [] });
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
   const [pageSize, setPageSize] = useState<(typeof PAGE_SIZES)[number]>(25);
   const [page, setPage] = useState(1);
@@ -176,8 +177,14 @@ export default function PeopleDirectoryTable({
       {error && <p className="error people-table-error">{error}</p>}
       {actionMessage && !error && <p className="people-table-action-message" role="status">{actionMessage}</p>}
 
-      <div className="people-table-scroll">
-        <table className="people-table">
+      <div className="people-table-scroll" aria-busy={busy}>
+        {busy && (
+          <div className="people-table-loading" role="status" aria-live="polite">
+            <LoaderCircle size={18} className="people-table-loading-spinner" aria-hidden="true" />
+            <span>Loading {title.toLowerCase()}…</span>
+          </div>
+        )}
+        <table className={`people-table${busy ? ' people-table-loading-dim' : ''}`}>
           <thead>
             <tr>
               <th scope="col">Name</th>
@@ -210,6 +217,12 @@ export default function PeopleDirectoryTable({
                   ) : (
                     emptyMessage
                   )}
+                </td>
+              </tr>
+            ) : data.items.length === 0 && busy ? (
+              <tr className="people-table-empty-row">
+                <td colSpan={colSpan}>
+                  <span className="visually-hidden">Loading {title.toLowerCase()}…</span>
                 </td>
               </tr>
             ) : (
@@ -320,7 +333,14 @@ export default function PeopleDirectoryTable({
         </label>
 
         <div className="people-table-range" aria-live="polite">
-          {busy ? 'Loading…' : `${rangeStart} to ${rangeEnd} of ${data.total}`}
+          {busy ? (
+            <span className="people-table-footer-loading">
+              <LoaderCircle size={12} className="people-table-loading-spinner" aria-hidden="true" />
+              Loading…
+            </span>
+          ) : (
+            `${rangeStart} to ${rangeEnd} of ${data.total}`
+          )}
         </div>
 
         <div className="people-table-pager">

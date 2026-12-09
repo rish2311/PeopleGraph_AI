@@ -9,6 +9,14 @@ SEARCH_FIELDS = [
     "social_handles",
 ]
 
+# Workspace filter search asks for employment + education so the table can show them.
+DETAIL_SEARCH_FIELDS = [
+    "basic_profile",
+    "social_handles",
+    "experience",
+    "education",
+]
+
 # Interactive chat should not block on a long rate-limit window.
 _MAX_RETRY_WAIT_SECONDS = 5.0
 _MAX_ATTEMPTS = 3
@@ -43,13 +51,18 @@ class CrustdataClient:
         self.api_version = api_version
         self.timeout = timeout
 
-    def search_people(self, filters: dict[str, Any], limit: int = 10) -> dict[str, Any]:
+    def search_people(
+        self,
+        filters: dict[str, Any],
+        limit: int = 10,
+        fields: list[str] | None = None,
+    ) -> dict[str, Any]:
         """POST /person/search. One page only. Does not enrich or fetch contact data."""
         payload = {
             "filters": filters,
             "limit": limit,
             "sorts": [{"field": "basic_profile.name", "order": "asc"}],
-            "fields": SEARCH_FIELDS,
+            "fields": fields or SEARCH_FIELDS,
         }
         data = self._post("/person/search", payload)
         if not isinstance(data, dict):
@@ -221,28 +234,111 @@ def _person_from_profile(profile: dict[str, Any]) -> dict[str, Any] | None:
     name = basic.get("name")
     if not isinstance(name, str) or not name.strip():
         return None
-    headline = basic.get("headline") if isinstance(basic.get("headline"), str) else None
-    current_title = basic.get("current_title") if isinstance(basic.get("current_title"), str) else None
+
+    headline = _optional_str(basic.get("headline"))
+    current_title = _optional_str(basic.get("current_title"))
+    summary = _optional_str(basic.get("summary"))
+    location_parts = _location_parts(basic.get("location"))
+    current_roles = _roles_from_experience(profile.get("experience"), "current")
+    past_roles = _roles_from_experience(profile.get("experience"), "past")
+    education = _education_from_profile(profile.get("education"))
+    languages = _string_list(basic.get("languages"))
+
+    if not current_title and current_roles:
+        current_title = current_roles[0].get("title")
+    current_company = current_roles[0].get("company") if current_roles else None
+
     person_id = profile.get("crustdata_person_id")
     return {
         "crustdata_person_id": person_id if isinstance(person_id, int) else None,
         "full_name": name.strip(),
-        "headline": headline.strip() if isinstance(headline, str) and headline.strip() else None,
-        "current_title": current_title.strip() if isinstance(current_title, str) and current_title.strip() else None,
-        "location": _location_text(basic.get("location")),
+        "headline": headline,
+        "current_title": current_title,
+        "current_company": current_company,
+        "summary": summary,
+        "location": location_parts.get("location"),
+        "city": location_parts.get("city"),
+        "state": location_parts.get("state"),
+        "country": location_parts.get("country"),
+        "languages": languages,
+        "current_roles": current_roles,
+        "past_roles": past_roles,
+        "education": education,
         "profile_url": _profile_url(profile.get("social_handles")),
     }
 
 
-def _location_text(value: Any) -> str | None:
+def _optional_str(value: Any) -> str | None:
     if isinstance(value, str) and value.strip():
         return value.strip()
-    if isinstance(value, dict):
-        for key in ("full_location", "city", "country"):
-            item = value.get(key)
-            if isinstance(item, str) and item.strip():
-                return item.strip()
     return None
+
+
+def _string_list(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    items: list[str] = []
+    for item in value:
+        if isinstance(item, str) and item.strip():
+            items.append(item.strip())
+    return items
+
+
+def _location_parts(value: Any) -> dict[str, str | None]:
+    empty: dict[str, str | None] = {"location": None, "city": None, "state": None, "country": None}
+    if isinstance(value, str) and value.strip():
+        empty["location"] = value.strip()
+        return empty
+    if not isinstance(value, dict):
+        return empty
+
+    city = _optional_str(value.get("city"))
+    state = _optional_str(value.get("state"))
+    country = _optional_str(value.get("country"))
+    location = _optional_str(value.get("full_location")) or _optional_str(value.get("raw"))
+    if not location:
+        joined = ", ".join(part for part in (city, state, country) if part)
+        location = joined or None
+    return {"location": location, "city": city, "state": state, "country": country}
+
+
+def _roles_from_experience(experience: Any, bucket: str) -> list[dict[str, str | None]]:
+    if not isinstance(experience, dict):
+        return []
+    details = experience.get("employment_details")
+    if not isinstance(details, dict):
+        return []
+    rows = details.get(bucket)
+    if not isinstance(rows, list):
+        return []
+    roles: list[dict[str, str | None]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        company = _optional_str(row.get("name") or row.get("company_name"))
+        title = _optional_str(row.get("title"))
+        if not company and not title:
+            continue
+        roles.append({"company": company, "title": title})
+    return roles
+
+
+def _education_from_profile(education: Any) -> list[dict[str, str | None]]:
+    if not isinstance(education, dict):
+        return []
+    schools = education.get("schools")
+    if not isinstance(schools, list):
+        return []
+    items: list[dict[str, str | None]] = []
+    for row in schools:
+        if not isinstance(row, dict):
+            continue
+        school = _optional_str(row.get("school") or row.get("name"))
+        degree = _optional_str(row.get("degree"))
+        if not school and not degree:
+            continue
+        items.append({"school": school, "degree": degree})
+    return items
 
 
 def _profile_url(handles: Any) -> str | None:

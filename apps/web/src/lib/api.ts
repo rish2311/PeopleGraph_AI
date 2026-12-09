@@ -562,3 +562,97 @@ export async function disconnectEmailAccount(accountId: number): Promise<void> {
     throw new Error(detailMessage(payload, `Failed to disconnect account (${res.status})`));
   }
 }
+
+export type CrustdataSearchFilters = {
+  name?: string;
+  company?: string;
+  title?: string;
+  country?: string;
+  city?: string;
+  limit?: number;
+};
+
+export type CrustdataRole = {
+  company: string | null;
+  title: string | null;
+};
+
+export type CrustdataEducation = {
+  school: string | null;
+  degree: string | null;
+};
+
+export type CrustdataPerson = {
+  crustdata_person_id: number | null;
+  full_name: string;
+  headline: string | null;
+  current_title: string | null;
+  current_company: string | null;
+  summary: string | null;
+  location: string | null;
+  city: string | null;
+  state: string | null;
+  country: string | null;
+  languages: string[];
+  current_roles: CrustdataRole[];
+  past_roles: CrustdataRole[];
+  education: CrustdataEducation[];
+  profile_url: string | null;
+  email: string | null;
+  email_status: string | null;
+  phone: string | null;
+  source: 'crustdata';
+};
+
+export type CrustdataSearchResult = {
+  total: number;
+  items: CrustdataPerson[];
+};
+
+export type EnrichContactResult = {
+  crustdata_person_id: number | null;
+  email: string | null;
+  email_status: string | null;
+  phone: string | null;
+};
+
+export async function searchCrustdataPeople(
+  filters: CrustdataSearchFilters,
+): Promise<CrustdataSearchResult> {
+  const res = await fetch(`${API}/api/v1/crustdata/search`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: filters.name ?? '',
+      company: filters.company ?? '',
+      title: filters.title ?? '',
+      country: filters.country ?? '',
+      city: filters.city ?? '',
+      limit: filters.limit ?? 25,
+    }),
+  });
+  const payload = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(detailMessage(payload, `Crustdata search failed (${res.status})`));
+  }
+  return payload as CrustdataSearchResult;
+}
+
+export async function enrichCrustdataContact(input: {
+  crustdata_person_id?: number | null;
+  profile_url?: string | null;
+}): Promise<EnrichContactResult> {
+  const res = await fetch(`${API}/api/v1/chat/enrich-contact`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      crustdata_person_id: input.crustdata_person_id ?? undefined,
+      profile_url: input.profile_url ?? undefined,
+    }),
+  });
+  const payload = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(detailMessage(payload, `Contact enrich failed (${res.status})`));
+  }
+  return payload as EnrichContactResult;
+}
