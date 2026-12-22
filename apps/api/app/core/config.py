@@ -39,6 +39,38 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
     chat_timeout_seconds: float = 30.0
 
+    # Leadgen company discovery (Day 1)
+    google_places_api_key: str = ""
+    serper_api_key: str = ""
+    leadgen_max_seeds: int = 150
+    leadgen_grid_step_km: float = 8.0
+    leadgen_grid_radius_km: float = 25.0
+    leadgen_fetch_concurrency: int = 30
+    leadgen_llm_model_cheap: str = "gemini-3.8-flash"
+    leadgen_llm_model_smart: str = "gemini-3.8-flash"
+    leadgen_llm_concurrency: int = 10
+    leadgen_fetch_user_agent: str = "PeopleGraphLeadgenBot/1.0 (+https://example.com/bot-info)"
+    leadgen_fetch_timeout_seconds: float = 10.0
+    leadgen_fetch_max_bytes: int = 2 * 1024 * 1024
+    leadgen_fetch_cache_ttl_days: int = 14
+    leadgen_max_companies: int = 2000
+    leadgen_max_llm_tokens: int = 2_000_000
+    leadgen_max_api_calls: int = 1000
+    leadgen_enrich_backpressure_limit: int = 500
+    leadgen_batch_size: int = 20
+    leadgen_saturation_threshold: float = 0.05
+    leadgen_saturation_batches: int = 3
+    leadgen_max_contact_api_calls: int = 300
+    leadgen_max_contact_tokens: int = 1_500_000
+    leadgen_experiment_grounding: bool = False
+    leadgen_domain_blocklist: str = (
+        "linkedin.com,facebook.com,instagram.com,twitter.com,x.com,youtube.com,"
+        "justdial.com,indiamart.com,tradeindia.com,exportersindia.com,sulekha.com,"
+        "wikipedia.org,glassdoor.com,glassdoor.co.in,ambitionbox.com,naukri.com,"
+        "indeed.com,bloomberg.com,crunchbase.com,zaubacorp.com,tofler.in,dnb.com,"
+        "yelp.com,yellowpages.com,g2.com,clutch.co,goodfirms.co,github.com"
+    )
+
     # Used when a Gemini chat misses the local index. Empty skips the call.
     crustdata_api_key: str = Field(
         default_factory=_crustdata_key_from_root_env,
@@ -46,6 +78,9 @@ class Settings(BaseSettings):
     )
     crustdata_base_url: str = "https://api.crustdata.com"
     crustdata_api_version: str = "2025-11-01"
+
+    # Email generation provider: "auto" (Gemini when key set, else n8n), "gemini", or "n8n"
+    email_generation_provider: str = "gemini"
 
     # n8n campaign outreach integration
     n8n_webhook_url: str = ""

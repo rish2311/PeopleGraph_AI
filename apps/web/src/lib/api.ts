@@ -656,3 +656,248 @@ export async function enrichCrustdataContact(input: {
   }
   return payload as EnrichContactResult;
 }
+
+// --- Day 3 Leadgen Discovery API ---
+
+export type LeadgenCampaign = {
+  id: number;
+  industry: string;
+  location: string;
+  role: string;
+  prompt: string | null;
+  status: string;
+  assumed_role_note: string | null;
+  summary: Record<string, unknown> | null;
+  created_at: string;
+  finished_at: string | null;
+};
+
+export type LeadgenProgress = {
+  campaign_id: number;
+  status: string;
+  stage_counts: {
+    seeds_total: number;
+    seeds_done: number;
+    companies_found: number;
+    companies_accepted: number;
+    companies_enriched: number;
+    contacts_done: number;
+    contacts_total: number;
+  };
+  leads_so_far: number;
+  stop_reason: string | null;
+  started_at: string;
+  updated_at: string | null;
+  error: string | null;
+};
+
+export type LeadRow = {
+  id: number;
+  campaign_id: number;
+  company: {
+    id: number;
+    name: string;
+    domain: string | null;
+    address: string | null;
+    sub_segment: string | null;
+    summary: string | null;
+  };
+  contact: {
+    name: string | null;
+    title: string | null;
+    role_score: number;
+    contact_type: 'person' | 'company' | string;
+    email: string | null;
+    email_type: string | null;
+    email_mx_ok: boolean | null;
+    phone: string | null;
+    phone_type: string | null;
+  };
+  confidence: number;
+  source_kind: string;
+  source_url: string;
+  evidence_snippet: string;
+  fetched_at: string;
+  review_status: 'new' | 'approved' | 'rejected';
+};
+
+export type LeadSummary = {
+  leads: number;
+  companies: number;
+  with_email: number;
+  with_phone: number;
+  company_only: number;
+  approved: number;
+  rejected: number;
+};
+
+export type LeadFilters = {
+  status?: string;
+  contact_type?: string;
+  min_confidence?: number;
+  has_email?: boolean;
+  has_phone?: boolean;
+  q?: string;
+  sort?: string;
+  limit?: number;
+  offset?: number;
+};
+
+export async function fetchLeadgenHistory(): Promise<LeadgenCampaign[]> {
+  const res = await fetch(`${API}/api/v1/leadgen/campaigns`, { headers: authHeaders() });
+  const payload = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(detailMessage(payload, 'Failed to load discovery history.'));
+  return (payload?.items ?? []) as LeadgenCampaign[];
+}
+
+export async function createLeadgenFromPrompt(input: {
+  prompt?: string;
+  industry?: string;
+  location?: string;
+  role?: string;
+}): Promise<{ campaign?: LeadgenCampaign; clarification?: string }> {
+  const res = await fetch(`${API}/api/v1/leadgen/campaigns`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(input),
+  });
+  const payload = await res.json().catch(() => null);
+  if (res.status === 422 && payload && typeof payload.clarification === 'string') {
+    return { clarification: payload.clarification };
+  }
+  if (!res.ok) throw new Error(detailMessage(payload, `Could not start campaign (${res.status})`));
+  return { campaign: payload as LeadgenCampaign };
+}
+
+export async function fetchLeadgenProgress(campaignId: number): Promise<LeadgenProgress> {
+  const res = await fetch(`${API}/api/v1/leadgen/campaigns/${campaignId}/progress`, { headers: authHeaders() });
+  const payload = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(detailMessage(payload, 'Failed to load campaign progress.'));
+  return payload as LeadgenProgress;
+}
+
+export async function cancelLeadgenCampaign(campaignId: number): Promise<LeadgenCampaign> {
+  const res = await fetch(`${API}/api/v1/leadgen/campaigns/${campaignId}/cancel`, {
+    method: 'POST',
+    headers: authHeaders(),
+  });
+  const payload = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(detailMessage(payload, 'Failed to cancel campaign.'));
+  return payload as LeadgenCampaign;
+}
+
+function buildLeadQuery(filters: LeadFilters): string {
+  const params = new URLSearchParams();
+  if (filters.status) params.set('status', filters.status);
+  if (filters.contact_type) params.set('contact_type', filters.contact_type);
+  if (filters.min_confidence !== undefined) params.set('min_confidence', String(filters.min_confidence));
+  if (filters.has_email !== undefined) params.set('has_email', String(filters.has_email));
+  if (filters.has_phone !== undefined) params.set('has_phone', String(filters.has_phone));
+  if (filters.q) params.set('q', filters.q);
+  if (filters.sort) params.set('sort', filters.sort);
+  if (filters.limit !== undefined) params.set('limit', String(filters.limit));
+  if (filters.offset !== undefined) params.set('offset', String(filters.offset));
+  return params.toString();
+}
+
+export async function fetchCampaignLeads(
+  campaignId: number,
+  filters: LeadFilters,
+): Promise<{ total: number; items: LeadRow[] }> {
+  const qs = buildLeadQuery(filters);
+  const res = await fetch(`${API}/api/v1/leadgen/campaigns/${campaignId}/leads${qs ? `?${qs}` : ''}`, {
+    headers: authHeaders(),
+  });
+  const payload = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(detailMessage(payload, 'Failed to load leads.'));
+  return payload as { total: number; items: LeadRow[] };
+}
+
+export async function fetchLeadsSummary(campaignId: number): Promise<LeadSummary> {
+  const res = await fetch(`${API}/api/v1/leadgen/campaigns/${campaignId}/leads/summary`, {
+    headers: authHeaders(),
+  });
+  const payload = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(detailMessage(payload, 'Failed to load leads summary.'));
+  return payload as LeadSummary;
+}
+
+export async function reviewLead(
+  campaignId: number,
+  leadId: number,
+  review_status: 'new' | 'approved' | 'rejected',
+): Promise<void> {
+  const res = await fetch(`${API}/api/v1/leadgen/campaigns/${campaignId}/leads/${leadId}`, {
+    method: 'PATCH',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ review_status }),
+  });
+  if (!res.ok) {
+    const payload = await res.json().catch(() => null);
+    throw new Error(detailMessage(payload, 'Could not update lead review.'));
+  }
+}
+
+export async function bulkReviewLeads(
+  campaignId: number,
+  lead_ids: number[],
+  review_status: 'new' | 'approved' | 'rejected',
+): Promise<void> {
+  const res = await fetch(`${API}/api/v1/leadgen/campaigns/${campaignId}/leads/review`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ lead_ids, review_status }),
+  });
+  if (!res.ok) {
+    const payload = await res.json().catch(() => null);
+    throw new Error(detailMessage(payload, 'Could not bulk update leads.'));
+  }
+}
+
+export async function downloadCampaignExport(
+  campaignId: number,
+  format: 'xlsx' | 'csv',
+  filters: LeadFilters,
+): Promise<void> {
+  const qs = buildLeadQuery(filters);
+  const res = await fetch(
+    `${API}/api/v1/leadgen/campaigns/${campaignId}/export.${format}${qs ? `?${qs}` : ''}`,
+    { headers: authHeaders() },
+  );
+  if (!res.ok) throw new Error(`Export failed (${res.status})`);
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `leadgen_campaign_${campaignId}.${format}`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+export type ImportDiscoveredResult = {
+  imported: number;
+  skipped_no_email: number;
+  skipped_duplicate: number;
+  skipped_suppressed: number;
+};
+
+export async function importDiscoveredToOutreach(
+  outreachCampaignId: number,
+  input: {
+    discovery_campaign_id: number;
+    lead_ids?: number[];
+    only_approved?: boolean;
+    require_email?: boolean;
+  },
+): Promise<ImportDiscoveredResult> {
+  const res = await fetch(`${API}/api/v1/campaigns/${outreachCampaignId}/import-discovered`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(input),
+  });
+  const payload = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(detailMessage(payload, 'Failed to import leads into outreach campaign.'));
+  return payload as ImportDiscoveredResult;
+}

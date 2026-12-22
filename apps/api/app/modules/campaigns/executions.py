@@ -28,6 +28,7 @@ from app.modules.campaigns.snapshot import (
     lead_payload,
     sender_payload,
 )
+from app.modules.campaigns.email_generator import generate_email_for_execution
 from app.modules.n8n.client import N8nClient, N8nConfigError, N8nDispatchError
 
 logger = logging.getLogger(__name__)
@@ -339,8 +340,17 @@ def build_dispatch_payload(db: Session, execution: CampaignExecution, cfg: Setti
     )
 
 
+def _should_use_gemini(cfg: Settings) -> bool:
+    mode = (cfg.email_generation_provider or "auto").strip().lower()
+    if mode == "gemini":
+        return True
+    if mode == "n8n":
+        return False
+    return bool(cfg.gemini_api_key.strip()) and not bool(cfg.n8n_webhook_url.strip())
+
+
 def dispatch_execution(execution_id: str, *, cfg: Settings | None = None) -> None:
-    """Dispatch a single queued execution to n8n using a fresh DB session."""
+    """Execute a single queued email generation job via Gemini (default) or n8n."""
     active_cfg = cfg or settings
     with SessionLocal() as db:
         execution = db.get(CampaignExecution, execution_id)
@@ -354,6 +364,48 @@ def dispatch_execution(execution_id: str, *, cfg: Settings | None = None) -> Non
             db.commit()
         elif execution.status != "queued":
             return
+
+        if _should_use_gemini(active_cfg):
+            execution.dispatch_attempts += 1
+            execution.status = "generating"
+            execution.dispatched_at = _utcnow()
+            db.commit()
+            try:
+                generated = generate_email_for_execution(db, execution, cfg=active_cfg)
+                now = _utcnow()
+                execution.status = "draft_generated"
+                execution.email_subject = generated.subject[:500]
+                execution.email_body = generated.body
+                execution.personalization_rationale = generated.personalization_rationale
+                execution.research_summary = generated.research_summary
+                execution.completed_at = now
+                execution.error_code = None
+                execution.error_message = None
+                execution.retryable = False
+                member = db.get(CampaignMember, execution.member_id)
+                if member is not None:
+                    member.email_subject = generated.subject[:500]
+                    member.email_body = generated.body
+                    member.email_status = "generated"
+                    member.email_generated_at = now
+                    member.latest_execution_id = execution.id
+                db.commit()
+                return
+            except Exception as exc:
+                db.rollback()
+                execution = db.get(CampaignExecution, execution_id)
+                if execution is not None:
+                    execution.status = "failed"
+                    execution.error_code = "gemini_generation_failed"
+                    execution.error_message = _sanitize_error(str(exc))
+                    execution.retryable = True
+                    execution.completed_at = _utcnow()
+                    member = db.get(CampaignMember, execution.member_id)
+                    if member is not None:
+                        member.email_status = "failed"
+                    db.commit()
+                logger.warning("Gemini email generation failed for execution=%s: %s", execution_id, exc)
+                return
 
         max_attempts = max(1, active_cfg.n8n_dispatch_max_attempts)
         client = N8nClient(active_cfg)

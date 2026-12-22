@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.types import JSON
@@ -34,8 +34,20 @@ class Company(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(255))
     normalized_name: Mapped[str] = mapped_column(String(255), index=True)
-    domain: Mapped[str] = mapped_column(String(255), unique=True)
+    domain: Mapped[str | None] = mapped_column(String(255), unique=True, nullable=True)
     industry: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    phone: Mapped[str | None] = mapped_column(String(50), nullable=True, index=True)
+    address: Mapped[str | None] = mapped_column(Text(), nullable=True)
+    city: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    pincode: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    lat: Mapped[float | None] = mapped_column(Float, nullable=True)
+    lng: Mapped[float | None] = mapped_column(Float, nullable=True)
+    website: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    places_id: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
+    places_types: Mapped[list[Any] | None] = mapped_column(JsonType, nullable=True)
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=True
+    )
     jobs: Mapped[list['Employment']] = relationship(back_populates='company')
 
 class Person(Base):
@@ -215,3 +227,249 @@ class SourceObservation(Base):
     source_type: Mapped[str] = mapped_column(String(50))
     source_reference: Mapped[str] = mapped_column(String(1024))
     person: Mapped[Person] = relationship(back_populates='sources')
+
+
+# --- Leadgen Company Discovery (Day 1) ---
+
+
+class LeadgenCampaign(Base):
+    """Company discovery campaign ({industry, location, role})."""
+
+    __tablename__ = "leadgen_campaigns"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    industry: Mapped[str] = mapped_column(String(255))
+    location: Mapped[str] = mapped_column(String(255))
+    role: Mapped[str] = mapped_column(String(255), default="")
+    prompt: Mapped[str | None] = mapped_column(Text(), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), default="pending", index=True)
+    config: Mapped[dict[str, Any] | None] = mapped_column(JsonType, nullable=True)
+    summary: Mapped[dict[str, Any] | None] = mapped_column(JsonType, nullable=True)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class SearchSeed(Base):
+    __tablename__ = "search_seeds"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    campaign_id: Mapped[int] = mapped_column(ForeignKey("leadgen_campaigns.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(32))  # "serp", "serp_maps", "places"
+    query: Mapped[str] = mapped_column(String(500))
+    sub_segment: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    lat: Mapped[float | None] = mapped_column(Float, nullable=True)
+    lng: Mapped[float | None] = mapped_column(Float, nullable=True)
+    radius_m: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    priority: Mapped[int] = mapped_column(Integer, default=100)
+    status: Mapped[str] = mapped_column(String(32), default="pending", index=True)
+    result_count: Mapped[int] = mapped_column(Integer, default=0)
+    new_company_count: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str | None] = mapped_column(Text(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class RawHitRecord(Base):
+    __tablename__ = "raw_hits"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    campaign_id: Mapped[int] = mapped_column(ForeignKey("leadgen_campaigns.id", ondelete="CASCADE"), index=True)
+    seed_id: Mapped[int | None] = mapped_column(ForeignKey("search_seeds.id", ondelete="SET NULL"), nullable=True, index=True)
+    source: Mapped[str] = mapped_column(String(64), index=True)
+    name: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    address: Mapped[str | None] = mapped_column(Text(), nullable=True)
+    phone: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    website: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    lat: Mapped[float | None] = mapped_column(Float, nullable=True)
+    lng: Mapped[float | None] = mapped_column(Float, nullable=True)
+    external_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    payload: Mapped[dict[str, Any] | None] = mapped_column(JsonType, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class LeadgenCampaignCompany(Base):
+    __tablename__ = "leadgen_campaign_companies"
+
+    campaign_id: Mapped[int] = mapped_column(
+        ForeignKey("leadgen_campaigns.id", ondelete="CASCADE"), primary_key=True
+    )
+    company_id: Mapped[int] = mapped_column(
+        ForeignKey("companies.id", ondelete="CASCADE"), primary_key=True
+    )
+    status: Mapped[str] = mapped_column(String(32), default="pending", index=True)
+    is_company: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    matches_industry: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    location_ok: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    sub_segment: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    summary: Mapped[str | None] = mapped_column(Text(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class CompanySource(Base):
+    __tablename__ = "company_sources"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int | None] = mapped_column(
+        ForeignKey("companies.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    campaign_id: Mapped[int] = mapped_column(
+        ForeignKey("leadgen_campaigns.id", ondelete="CASCADE"), index=True
+    )
+    source: Mapped[str] = mapped_column(String(64))
+    url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    seed_id: Mapped[int | None] = mapped_column(
+        ForeignKey("search_seeds.id", ondelete="SET NULL"), nullable=True
+    )
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class FetchCache(Base):
+    __tablename__ = "fetch_cache"
+    __table_args__ = (Index("ix_fetch_cache_fetched_at", "fetched_at"),)
+
+    url: Mapped[str] = mapped_column(String(2048), primary_key=True)
+    final_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    status: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    content_type: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    text_content: Mapped[str | None] = mapped_column(Text(), nullable=True)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    error: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+
+class LlmUsage(Base):
+    __tablename__ = "llm_usage"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    campaign_id: Mapped[int | None] = mapped_column(
+        ForeignKey("leadgen_campaigns.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    step: Mapped[str] = mapped_column(String(64))
+    model: Mapped[str] = mapped_column(String(128))
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class LeadgenJob(Base):
+    __tablename__ = "leadgen_jobs"
+    __table_args__ = (
+        Index("ix_leadgen_jobs_status_run_after", "status", "run_after"),
+        UniqueConstraint("dedupe_key", name="uq_leadgen_jobs_dedupe_key"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    job_type: Mapped[str] = mapped_column(String(64), index=True)
+    campaign_id: Mapped[int | None] = mapped_column(
+        ForeignKey("leadgen_campaigns.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    payload: Mapped[dict[str, Any]] = mapped_column(JsonType, default=dict)
+    status: Mapped[str] = mapped_column(String(32), default="pending", index=True)
+    dedupe_key: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    max_attempts: Mapped[int] = mapped_column(Integer, default=3)
+    run_after: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    locked_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class RateLimit(Base):
+    __tablename__ = "rate_limits"
+
+    key: Mapped[str] = mapped_column(String(255), primary_key=True)
+    next_allowed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class SuppressionEntry(Base):
+    """Governance suppression list excluded from leadgen exports."""
+
+    __tablename__ = "suppression_entries"
+    __table_args__ = (UniqueConstraint("kind", "value", name="uq_suppression_kind_value"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(32))  # "domain", "phone", "company_name", "email", "person_name"
+    value: Mapped[str] = mapped_column(String(255), index=True)
+    reason: Mapped[str | None] = mapped_column(Text(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+# --- Leadgen Contact / Decision-Maker Discovery (Day 2) ---
+
+
+class CampaignContact(Base):
+    """Discovered decision-maker or company-level fallback contact with provenance."""
+
+    __tablename__ = "campaign_contacts"
+    __table_args__ = (
+        UniqueConstraint(
+            "campaign_id",
+            "company_id",
+            "name_key",
+            "source_url",
+            name="uq_campaign_contacts_idem",
+        ),
+        Index("ix_campaign_contacts_camp_review", "campaign_id", "review_status"),
+        Index("ix_campaign_contacts_camp_conf", "campaign_id", "confidence"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    campaign_id: Mapped[int] = mapped_column(
+        ForeignKey("leadgen_campaigns.id", ondelete="CASCADE"), index=True
+    )
+    company_id: Mapped[int] = mapped_column(
+        ForeignKey("companies.id", ondelete="CASCADE"), index=True
+    )
+    person_id: Mapped[int | None] = mapped_column(
+        ForeignKey("people.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    name: Mapped[str | None] = mapped_column(Text(), nullable=True)
+    name_key: Mapped[str] = mapped_column(String(255), default="")
+    title: Mapped[str | None] = mapped_column(Text(), nullable=True)
+    normalized_title: Mapped[str | None] = mapped_column(Text(), nullable=True)
+    role_score: Mapped[float] = mapped_column(Float, default=0.0)
+    contact_type: Mapped[str] = mapped_column(String(16), default="person")  # "person" | "company"
+    email: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    email_type: Mapped[str | None] = mapped_column(String(16), nullable=True)  # "found" | "generic" | "inferred"
+    email_mx_ok: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    phone: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    phone_type: Mapped[str | None] = mapped_column(String(16), nullable=True)  # "company" | "direct" | "unknown"
+    source_kind: Mapped[str] = mapped_column(String(32))  # "website" | "serp_linkedin" | "directory" | "news" | "job_post"
+    source_url: Mapped[str] = mapped_column(String(1024))
+    evidence_snippet: Mapped[str] = mapped_column(Text(), default="")
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    status: Mapped[str] = mapped_column(String(16), default="candidate", index=True)  # "candidate" | "selected" | "rejected"
+    review_status: Mapped[str] = mapped_column(String(16), default="new", index=True)  # "new" | "approved" | "rejected"
+    meta: Mapped[dict[str, Any] | None] = mapped_column(JsonType, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ContactRun(Base):
+    """Per-company stage audit trail for contact_find."""
+
+    __tablename__ = "contact_runs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    campaign_id: Mapped[int] = mapped_column(
+        ForeignKey("leadgen_campaigns.id", ondelete="CASCADE"), index=True
+    )
+    company_id: Mapped[int] = mapped_column(
+        ForeignKey("companies.id", ondelete="CASCADE"), index=True
+    )
+    stage: Mapped[str] = mapped_column(String(32))  # "website" | "serp" | "secondary" | "rank_fallback"
+    status: Mapped[str] = mapped_column(String(32))  # "ok" | "skipped" | "failed" | "stopped"
+    found_count: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str | None] = mapped_column(Text(), nullable=True)
+    api_calls: Mapped[int] = mapped_column(Integer, default=0)
+    tokens: Mapped[int] = mapped_column(Integer, default=0)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

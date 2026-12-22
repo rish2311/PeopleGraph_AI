@@ -3,12 +3,12 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Bell, ChevronDown, LogOut, Megaphone, Menu, Network, PanelLeftClose, PanelLeftOpen, Settings2, Target, UserRound, Users, X } from 'lucide-react';
+import { Bell, ChevronDown, LogOut, Megaphone, Menu, Network, PanelLeftClose, PanelLeftOpen, Settings2, Sparkles, Target, UserRound, Users, X } from 'lucide-react';
 import ThemeToggle from '@/components/ThemeToggle';
 import type { AuthUser } from '@/lib/api';
 import { clearSession, getSessionUser, userDisplayName, userInitials } from '@/lib/auth';
 
-export type AppSection = 'people' | 'leads' | 'campaigns' | 'profile' | 'settings';
+export type AppSection = 'people' | 'discover' | 'leads' | 'campaigns' | 'profile' | 'settings';
 
 type AppShellProps = {
   section: AppSection;
@@ -21,6 +21,7 @@ const SIDEBAR_COLLAPSED_KEY = 'peoplegraph.sidebar.collapsed';
 
 const navigation: { label: string; section: AppSection; href: string; icon: typeof Users }[] = [
   { label: 'People', section: 'people', href: '/workspace', icon: Users },
+  { label: 'Discover', section: 'discover', href: '/discover', icon: Sparkles },
   { label: 'Leads', section: 'leads', href: '/leads', icon: Target },
   { label: 'Campaigns', section: 'campaigns', href: '/campaigns', icon: Megaphone },
   { label: 'Profile', section: 'profile', href: '/profile', icon: UserRound },

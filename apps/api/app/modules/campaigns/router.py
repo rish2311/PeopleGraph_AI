@@ -1,4 +1,5 @@
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -7,11 +8,16 @@ from app.db.session import get_db
 from app.modules.auth.deps import get_current_user
 from app.modules.campaigns.executions import (
     ExecutionError,
+    dispatch_execution,
     dispatch_executions_concurrently,
     get_campaign_execution,
     list_campaign_executions,
     queue_campaign_executions,
     queue_member_execution,
+)
+from app.modules.campaigns.import_discovered import (
+    ImportDiscoveredError,
+    import_discovered_into_campaign,
 )
 from app.modules.campaigns.schemas import (
     AddCampaignMemberRequest,
@@ -177,14 +183,18 @@ def add_member(
 def generate_email_endpoint(
     campaign_id: int,
     member_id: int,
+    background_tasks: BackgroundTasks,
     force: bool = Query(False),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> CampaignExecutionOut:
     try:
-        return queue_member_execution(db, user, campaign_id, member_id, force=force, cfg=settings)
+        execution = queue_member_execution(db, user, campaign_id, member_id, force=force, cfg=settings)
     except ExecutionError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    if execution.status == "queued":
+        background_tasks.add_task(dispatch_execution, execution.id, cfg=settings)
+    return execution
 
 
 @router.patch(
@@ -281,3 +291,39 @@ def delete_member(
         remove_campaign_member(db, user, campaign_id, member_id)
     except CampaignError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+
+class ImportDiscoveredRequest(BaseModel):
+    discovery_campaign_id: int
+    lead_ids: list[int] | None = Field(default=None, max_length=1000)
+    only_approved: bool = False
+    require_email: bool = True
+
+
+class ImportDiscoveredOut(BaseModel):
+    imported: int
+    skipped_no_email: int
+    skipped_duplicate: int
+    skipped_suppressed: int
+
+
+@router.post("/{campaign_id}/import-discovered", response_model=ImportDiscoveredOut)
+def import_discovered_endpoint(
+    campaign_id: int,
+    payload: ImportDiscoveredRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> ImportDiscoveredOut:
+    try:
+        result = import_discovered_into_campaign(
+            db,
+            user,
+            outreach_campaign_id=campaign_id,
+            discovery_campaign_id=payload.discovery_campaign_id,
+            lead_ids=payload.lead_ids,
+            only_approved=payload.only_approved,
+            require_email=payload.require_email,
+        )
+    except ImportDiscoveredError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    return ImportDiscoveredOut(**result)
